@@ -1,0 +1,22 @@
+{
+  "name": "com.zukki.avatartransmute",
+  "version": "2.0.0-alpha.1",
+  "displayName": "Avatar Transmute",
+  "description": "Avatar analysis, copy-based optimization, VRM 1.0 / VRM 0.x export, and cluster-aware Avatar Transmute Editor APIs.",
+  "unity": "2022.3",
+  "author": {
+    "name": "zukki",
+    "email": "shiki.electronics.zukki@gmail.com"
+  },
+  "dependencies": {
+    "com.unity.burst": "1.8.21",
+    "com.unity.collections": "2.5.7",
+    "com.unity.mathematics": "1.3.2"
+  },
+  "vpmDependencies": {
+    "com.shiki.avatar-tools-framework": "^1.0.0-beta.1",
+    "com.shiki.avatar-dynamics-optimizer": "^1.0.0-beta.1"
+  },
+  "license": "MIT",
+  "url": "https://github.com/shikielectronics/AvatarTransmute/releases/download/v2.0.0-alpha.1/AvatarTransmute-2.0.0-alpha.1.zip"
+}

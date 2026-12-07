@@ -1,0 +1,16 @@
+{
+  "name": "AvatarTransmute.ThirdParty.NewtonsoftJson",
+  "rootNamespace": "AvatarTransmute.ThirdParty.Newtonsoft.Json",
+  "references": [],
+  "includePlatforms": [
+    "Editor"
+  ],
+  "excludePlatforms": [],
+  "allowUnsafeCode": false,
+  "overrideReferences": false,
+  "precompiledReferences": [],
+  "autoReferenced": false,
+  "defineConstraints": [],
+  "versionDefines": [],
+  "noEngineReferences": true
+}

@@ -1,0 +1,18 @@
+{
+  "name": "AvatarTransmute.Editor",
+  "rootNamespace": "AvatarTransmute",
+  "references": [
+    "AvatarTransmute.ThirdParty.NewtonsoftJson",
+    "SHIKI.UI.Editor",
+    "SHIKI.AvatarOptimization.Decimation",
+    "SHIKI.AvatarOptimization.Editor",
+    "SHIKI.AvatarOptimization.UI.Editor",
+    "Unity.Burst",
+    "Unity.Collections",
+    "Unity.Mathematics"
+  ],
+  "includePlatforms": [
+    "Editor"
+  ],
+  "autoReferenced": true
+}
