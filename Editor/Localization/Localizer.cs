@@ -356,6 +356,7 @@ LILTOON_MATCAP_BASE_FALLBACK
 LILTOON_MATCAP_GAIN
 LILTOON_MATCAP_SAMPLE
 LILTOON_MATCAP_SOURCE
+LILTOON_METALLIC_DIFFUSE_ATTENUATED
 LILTOON_OUTLINE_APPROXIMATION
 LILTOON_OUTLINE_COLOR_APPROXIMATION
 LILTOON_OUTLINE_EXPORTED
@@ -647,6 +648,7 @@ ASSETS|アセット|Assets|资源|資源|에셋
 ASSIGNED|割り当て済み|Assigned|已分配|已分配|할당됨
 ASSIGNMENT|割り当て|Assignment|分配|分配|할당
 ATLAS|Atlas|Atlas|图集|圖集|아틀라스
+ATTENUATED|減衰|Attenuated|已衰减|已衰減|감쇠됨
 AUTO|自動|Automatic|自动|自動|자동
 AUXILIARY|補助|Auxiliary|辅助|輔助|보조
 AVERAGE|平均|Average|平均|平均|평균
@@ -722,6 +724,7 @@ DETAIL|詳細|Detail|详情|詳情|상세
 DIAGNOSTIC|診断|Diagnostic|诊断|診斷|진단
 DIAGNOSTICS|診断情報|Diagnostics|诊断信息|診斷資訊|진단 정보
 DIFFERENCE|差|Difference|差异|差異|차이
+DIFFUSE|拡散|Diffuse|漫反射|漫反射|확산
 DISABLED|無効|Disabled|已禁用|已停用|비활성화됨
 DISPLAY|表示|Display|显示|顯示|표시
 DISPOSE|解放|Dispose|释放|釋放|해제
@@ -826,6 +829,7 @@ MERGED|統合済み|Merged|已合并|已合併|병합됨
 MESH|メッシュ|Mesh|网格|網格|메시
 MESHIA|Meshia|Meshia|Meshia|Meshia|Meshia
 META|メタデータ|Meta|元数据|中繼資料|메타데이터
+METALLIC|メタリック|Metallic|金属度|金屬度|메탈릭
 MISMATCH|不一致|Mismatch|不匹配|不符|불일치
 MISS|見落とし|Miss|未命中|漏失|누락
 MISSING|欠落|Missing|缺失|缺失|누락됨

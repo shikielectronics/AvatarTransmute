@@ -1251,6 +1251,9 @@ namespace AvatarTransmute
             if (typeof(Renderer).IsAssignableFrom(binding.type) && binding.propertyName == "m_Enabled") return true;
             if (binding.type == typeof(SkinnedMeshRenderer) &&
                 binding.propertyName.StartsWith("blendShape.", StringComparison.Ordinal)) return true;
+            if (binding.type != null && typeof(MonoBehaviour).IsAssignableFrom(binding.type) &&
+                binding.type.Name.IndexOf("AnimatorTrackingControl", StringComparison.OrdinalIgnoreCase) >= 0)
+                return true;
             if (typeof(Transform).IsAssignableFrom(binding.type) &&
                 (binding.propertyName.StartsWith("m_LocalPosition", StringComparison.Ordinal) ||
                  binding.propertyName.StartsWith("m_LocalRotation", StringComparison.Ordinal) ||

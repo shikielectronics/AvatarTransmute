@@ -83,6 +83,16 @@ namespace AvatarTransmute
             else if (name == "vrmVersion") it.enumValueIndex = EditorGUILayout.Popup(label, it.enumValueIndex, new[]{"VRM 1.0","VRM 0.x"});
             else if (name == "targetPlatform") it.enumValueIndex = EditorGUILayout.Popup(label, it.enumValueIndex, new[]{Localizer.Get("ui.state.text77"),"cluster"});
             else if (name == "vrm0SpringMergeMode" || name == "vrm1SpringMergeMode") it.enumValueIndex = EditorGUILayout.Popup(label, it.enumValueIndex, new[]{"OFF",Localizer.Get("ui.state.text78"),Localizer.Get("ui.state.text79"),Localizer.Get("ui.state.text80")});
+            else if (name == "vrm1SpringConversionMode")
+            {
+                EditorGUILayout.LabelField(Localizer.Get("ui.state.vrm1SpringConversionMode"), EditorStyles.wordWrappedLabel);
+                it.enumValueIndex = EditorGUILayout.Popup(it.enumValueIndex, new[]{Localizer.Get("ui.state.vrm0SpringNormal"),Localizer.Get("ui.state.vrm0SpringUltra")});
+            }
+            else if (name == "vrm0SpringConversionMode")
+            {
+                EditorGUILayout.LabelField(Localizer.Get("ui.state.vrm0SpringConversionMode"), EditorStyles.wordWrappedLabel);
+                it.enumValueIndex = EditorGUILayout.Popup(it.enumValueIndex, new[]{Localizer.Get("ui.state.vrm0SpringNormal"),Localizer.Get("ui.state.vrm0SpringUltra")});
+            }
             else if (name == "springCenterAtAvatarRoot" && it.propertyType == SerializedPropertyType.Boolean)
                 it.boolValue = EditorGUILayout.ToggleLeft(new GUIContent(label, Localizer.Get("ui.state.springCenterAtAvatarRootTip")), it.boolValue);
             else if (it.propertyType == SerializedPropertyType.Boolean) it.boolValue = EditorGUILayout.ToggleLeft(label, it.boolValue);

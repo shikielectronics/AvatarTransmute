@@ -1119,8 +1119,6 @@ namespace AvatarTransmute
                 var extensions = new JObject { ["VRMC_vrm"] = vrm };
                 JObject springs = null;
                 SpringResponseFitBridge.Session springFitSession = null;
-                if (options.vrmVersion != VrmSpecVersion.Vrm1 ||
-                    options.springResponseFitMode == SpringResponseFitMode.Legacy)
                 {
                     // Legacy path: unchanged statement order, so the default output stays byte-identical.
                     if (options.convertPhysBones)
@@ -1128,28 +1126,10 @@ namespace AvatarTransmute
                         ExportProgressContext.SetStage(progress, "export/springs-and-colliders");
                         springs = PhysBoneAdapter.Write(root, ids, glb.Nodes, options, report);
                         springs = ImportedVrmAdapter.MergeSprings(root, ids, springs, options, report);
-                        if (springs != null)
-                        {
-                            SpringGravityPrebend.Apply(glb, vrm, springs, options, report);
-                            extensions["VRMC_springBone"] = springs;
-                        }
+                        // Normal/Ultra (both VRM versions) fit gravity against the unbent rest pose.
+                        if (springs != null) extensions["VRMC_springBone"] = springs;
                         yield return VrmExportStep.Work;
                     }
-                }
-                else
-                {
-                    // SPR-STIFF Compare / Experimental (VRM 1.0 only). The bridge runs the gravity
-                    // prebend itself so it can re-check and roll back experimental chains.
-                    if (options.convertPhysBones)
-                    {
-                        ExportProgressContext.SetStage(progress, "export/springs-and-colliders");
-                        springs = PhysBoneAdapter.Write(root, ids, glb.Nodes, options, report);
-                        springs = ImportedVrmAdapter.MergeSprings(root, ids, springs, options, report);
-                    }
-                    springFitSession = SpringResponseFitBridge.ConvertSprings(glb, vrm, root, ids,
-                        springs, options, report);
-                    if (springs != null) extensions["VRMC_springBone"] = springs;
-                    if (options.convertPhysBones) yield return VrmExportStep.Work;
                 }
                 if (options.vrmVersion == VrmSpecVersion.Vrm1 && options.exportNodeConstraints)
                 {
@@ -1165,11 +1145,35 @@ namespace AvatarTransmute
                 ClusterOutputPolicy.UniqueNames(glb.Nodes, glb.Json["extensions"]?["VRMC_vrm"]?["humanoid"]?["humanBones"]);
                 report.Add(Severity.Info,"OUTPUT_UNIQUE_NODE_NAMES","","Humanoid名を優先してノード名の重複を解消しました。骨・ウェイト・ノード参照は保持します。");
                 yield return VrmExportStep.Work;
+                bool ultra0 = options.vrmVersion == VrmSpecVersion.Vrm0 && Vrm.Vrm0Spec.Vrm0SpecSecondaryAnimation.UltraEnabled(options);
+                bool ultra1 = Vrm.Vrm0Spec.Vrm1SpecSprings.UltraEnabled(options);
+                if (springs != null && (ultra0 || ultra1))
+                {
+                    // Ultra: a staged (UI) driver plays the missing captures in Play Mode before the
+                    // springs are fitted; a synchronous driver skips this step.
+                    ExportProgressContext.SetStage(progress, "export/physbone-live-capture");
+                    var liveCapture = ultra0
+                        ? Vrm.Vrm0Spec.Vrm0SpecSecondaryAnimation.PlanLiveCapture(Vrm0Compatibility.NodesWithFacingWrapper(glb), springs, options)
+                        : Vrm.Vrm0Spec.Vrm1SpecSprings.PlanLiveCapture(glb.Nodes, springs, options);
+                    string prefix = ultra0 ? "VRM0" : "VRM1";
+                    if (liveCapture.Jobs.Count > 0)
+                    {
+                        yield return new VrmExportStep(VrmExportStepKind.Work, liveCapture);
+                        if (liveCapture.FailureReason != null)
+                            report.Add(Severity.Warning, prefix + "_ULTRA_CAPTURE_FAILED", "",
+                                "Ultraモードの実機PhysBone採取に失敗しました: " + liveCapture.FailureReason);
+                        else if (liveCapture.IsDone)
+                            report.Add(Severity.Info, prefix + "_ULTRA_CAPTURED", "",
+                                $"Ultraモード: 実機PhysBoneで {liveCapture.Captured}/{liveCapture.Jobs.Count} 本の参照軌道を採取しました。");
+                    }
+                }
                 ExportProgressContext.SetStage(progress, "export/version-conversion");
                 if (options.vrmVersion == VrmSpecVersion.Vrm0)
                     glb.Json["extensions"] = new JObject { ["VRM"] = Vrm0Compatibility.Build(glb, vrm, springs, options, report, perfectSyncPlan, meshIndices, perfectSyncRemapper) };
                 else if (springs != null)
                 {
+                    // Normal/Ultra rewrite the PhysBone chains' coefficients; always strips the private source data.
+                    Vrm.Vrm0Spec.Vrm1SpecSprings.Apply(glb.Nodes, springs, options, report);
                     // GravityFalloff prebend and the plane fallback spheres change the final rest
                     // pose/collider set after PhysBoneAdapter. Re-check expanded radii here.
                     StableSpringConversion.FinalizeVrm1SpringColliders(glb.Nodes, springs, report);

@@ -911,6 +911,13 @@ namespace AvatarTransmute
             bool hasFinalRendering = false;
             Color32[] bakedPixelsForFallback = null;
             int bakedPixelsWidth = 0, bakedPixelsHeight = 0;
+            // lilToon's MatCap/Rim/Emission MainStrength use fd.albedo, which is saved
+            // before Reflection applies the metallic diffuse attenuation. Keep the
+            // pre-attenuation albedo for MatCap evaluation and MatcapWriter.Write.
+            byte[] matcapAlbedoPng = null;
+            Color32[] matcapAlbedoPixels = null;
+            int matcapAlbedoWidth = 0, matcapAlbedoHeight = 0;
+            bool metallicAttenuated = false;
             LilShadowBands.Result ShadowBands()
             {
                 if (!shadowBands.HasValue) shadowBands = LilShadowBands.Resolve(material);
@@ -921,6 +928,7 @@ namespace AvatarTransmute
                 var mainTexture = material.GetTexture("_MainTex");
                 bakedMain = ExpressionMaterialSupport.BakeBase(material, animatedColor,
                     options.maxTextureSize, report, resetAlpha, alpha, cutoff, false);
+                matcapAlbedoPng = bakedMain;
                 bool hasBakedPixels = false;
                 if (bakedMain != null)
                 {
@@ -937,6 +945,36 @@ namespace AvatarTransmute
                         bakedPixelsForFallback = null;
                         bakedPixelsWidth = 0;
                         bakedPixelsHeight = 0;
+                    }
+                }
+                if (hasBakedPixels)
+                {
+                    matcapAlbedoPixels = bakedPixelsForFallback;
+                    matcapAlbedoWidth = bakedPixelsWidth;
+                    matcapAlbedoHeight = bakedPixelsHeight;
+                    if (lil && FloatOf(material, "_UseReflection", 0) != 0 &&
+                        FloatOf(material, "_Metallic", 0) > 0f)
+                    {
+                        // Keep the cached decoded pixels immutable; attenuation edits its own copy.
+                        bakedPixelsForFallback = (Color32[])bakedPixelsForFallback.Clone();
+                        int metallicChanged = LilToonBaker.ApplyMetallicDiffuseAttenuation(
+                            bakedPixelsForFallback, bakedPixelsWidth, bakedPixelsHeight,
+                            material, options.maxTextureSize);
+                        if (metallicChanged > 0)
+                        {
+                            metallicAttenuated = true;
+                            bakedMain = MaterialTiming.EncodeToPng(bakedPixelsForFallback,
+                                bakedPixelsWidth, bakedPixelsHeight, false);
+                            var metallicMap = material.HasProperty("_MetallicGlossMap")
+                                ? material.GetTexture("_MetallicGlossMap") : null;
+                            string glossNote = metallicMap is Texture2D
+                                ? $"MetallicGlossMap={metallicMap.name} で画素ごとに乗算。"
+                                : metallicMap ? "MetallicGlossMapがTexture2Dではないため一様係数で近似。"
+                                : "MetallicGlossMapなし（一様係数）。";
+                            report.Add(Severity.Info, "LILTOON_METALLIC_DIFFUSE_ATTENUATED", material.name,
+                                $"Reflection有効時のMetallic={FloatOf(material, "_Metallic", 0):F3} により" +
+                                $"基本色を (1 - Metallic) 倍へ減衰しました。{glossNote} 変更画素 {metallicChanged}。");
+                        }
                     }
                 }
                 finalRendering = FinalizeRenderingState(material, alphaResolution,
@@ -973,7 +1011,10 @@ namespace AvatarTransmute
                     bakedPixelsForFallback = (Color32[])bakedPixelsForFallback.Clone();
                     var evaluation = LilToonBaker.EvaluateLilMatcapLayers(material,
                         options.maxTextureSize, options.vrmVersion,
-                        bakedPixelsForFallback, bakedPixelsWidth, bakedPixelsHeight);
+                        matcapAlbedoPixels ?? bakedPixelsForFallback,
+                        matcapAlbedoPixels != null ? matcapAlbedoWidth : bakedPixelsWidth,
+                        matcapAlbedoPixels != null ? matcapAlbedoHeight : bakedPixelsHeight);
+                    Color32[] fallbackAlbedo = metallicAttenuated ? matcapAlbedoPixels : null;
                     if (matcapExportable)
                     {
                         var weakSelection = new LilToonBaker.SpecialColorFallbackSelection
@@ -988,7 +1029,7 @@ namespace AvatarTransmute
                         {
                             var weakResult = LilToonBaker.ApplySpecialColorFallback(
                                 bakedPixelsForFallback, bakedPixelsWidth, bakedPixelsHeight,
-                                material, options.maxTextureSize, report, weakSelection);
+                                material, options.maxTextureSize, report, weakSelection, fallbackAlbedo);
                             firstMatcapStatic = weakSelection.matcap1 && weakResult.matcap1Applied;
                             secondMatcapStatic = weakSelection.matcap2 && weakResult.matcap2Applied;
                             if (weakResult.changedTotal > 0)
@@ -1000,11 +1041,13 @@ namespace AvatarTransmute
                             var reflectionSelection = new LilToonBaker.SpecialColorFallbackSelection
                             {
                                 matcap1 = false, matcap2 = false, reflection = true,
-                                requireFullCoverage = false
+                                requireFullCoverage = false,
+                                // A metallic-attenuated black diffuse is intentional, not an unresolved base.
+                                reportUnresolved = !metallicAttenuated
                             };
                             var reflectionResult = LilToonBaker.ApplySpecialColorFallback(
                                 bakedPixelsForFallback, bakedPixelsWidth, bakedPixelsHeight,
-                                material, options.maxTextureSize, report, reflectionSelection);
+                                material, options.maxTextureSize, report, reflectionSelection, fallbackAlbedo);
                             if (reflectionResult.changedTotal > 0)
                                 bakedMain = MaterialTiming.EncodeToPng(bakedPixelsForFallback,
                                     bakedPixelsWidth, bakedPixelsHeight, false);
@@ -1019,7 +1062,7 @@ namespace AvatarTransmute
                         };
                         var darkBaseResult = LilToonBaker.ApplySpecialColorFallback(
                             bakedPixelsForFallback, bakedPixelsWidth, bakedPixelsHeight,
-                            material, options.maxTextureSize, report, darkBaseSelection);
+                            material, options.maxTextureSize, report, darkBaseSelection, fallbackAlbedo);
                         if (darkBaseResult.changedTotal > 0)
                             bakedMain = MaterialTiming.EncodeToPng(bakedPixelsForFallback,
                                 bakedPixelsWidth, bakedPixelsHeight, false);
@@ -1389,7 +1432,7 @@ namespace AvatarTransmute
                         "黒い装飾が黒く残る場合はMatCapマスク・色・合成モードを確認してください。");
                 }
                 MatcapWriter.Write(material, glb, options, report, toon,
-                    animatedColor ? null : bakedMain, !firstMatcapStatic, !secondMatcapStatic);
+                    animatedColor ? null : matcapAlbedoPng, !firstMatcapStatic, !secondMatcapStatic);
                 bool matcapExported = toon["matcapTexture"] != null;
                 if (rimShadeApplied && rimShadeMatcapPng != null && rimShadeMultiplyPng != null)
                 {

@@ -460,6 +460,8 @@
 .at-next.at-next--compact .shiki-app-shell__header-right .shiki-segmented__option { padding-left: 4px; padding-right: 4px; }
 .at-next.at-next--compact .shiki-app-shell__content-inner { padding-left: 16px; padding-right: 16px; }
 .at-next__method .shiki-select { width: 272px; }
+.at-next__alert-actions { flex-direction: row; align-items: center; }
+.at-next__alert-action--offset { margin-left: 8px; }
 .at-next.at-next--narrow .at-next__overview-grid { flex-direction: column; }
 .at-next.at-next--narrow .at-next__checks,
 .at-next.at-next--narrow .at-next__estimate { flex-basis: auto; margin-right: 0; }
@@ -685,6 +687,16 @@
     flex-shrink: 0;
     margin-left: var(--shiki-space-2);
     border-radius: 3px;
+}
+.at-next__expression-source {
+    flex-shrink: 0;
+    margin-left: var(--shiki-space-2);
+    font-size: 10px;
+    color: var(--shiki-color-fg-subtle);
+}
+.at-next__expression-group {
+    margin: var(--shiki-space-3) 0 var(--shiki-space-1) 0;
+    -unity-font-style: bold;
 }
 .at-next__expression-dot--assigned { background-color: var(--shiki-color-success); }
 .at-next__expression-dot--warning { background-color: var(--shiki-color-warning); }

@@ -18,8 +18,10 @@ namespace AvatarTransmute
                         existing.path == finding.path && existing.message == finding.message))
                     report.findings.Add(finding);
             }
-            int imported = scan.Candidates.Count(candidate => candidate.Enabled);
-            int disabled = scan.Candidates.Count(candidate => !candidate.Enabled && !candidate.ExistingManual);
+            int imported = scan.Candidates.Count(candidate => candidate.Enabled &&
+                !candidate.MappedPreset);
+            int disabled = scan.Candidates.Count(candidate => !candidate.Enabled &&
+                !candidate.ExistingManual && !candidate.MappedPreset);
             int unsupported = scan.Findings.Count(finding =>
                 finding.code == "CUSTOM_EXPRESSION_UNSUPPORTED" ||
                 finding.code == "CUSTOM_EXPRESSION_UNRESOLVED" ||

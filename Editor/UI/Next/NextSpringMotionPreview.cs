@@ -2298,6 +2298,10 @@ namespace AvatarTransmute
 
                 stagedCopy.SetActive(false);
                 stagedCopy.transform.SetParent(null, true);
+                // Preview clones live in their own preview scene. Keep them at the origin so
+                // camera framing and the Humanoid body pose do not depend on where the source
+                // avatar happens to sit in the scene (rotation is preserved).
+                stagedCopy.transform.position = Vector3.zero;
                 UnityEngine.Object.DestroyImmediate(holder);
                 holder = null;
 
@@ -2970,6 +2974,10 @@ namespace AvatarTransmute
             {
                 copy.SetActive(false);
                 copy.transform.SetParent(null, true);
+                // Phase 6 collected world-space renderer bounds. Move the clone to the preview
+                // origin and shift the bounds by the same delta so framing stays correct.
+                Vector3 cloneOffset = -copy.transform.position;
+                copy.transform.position = Vector3.zero;
                 if (holder)
                 {
                     UnityEngine.Object.DestroyImmediate(holder);
@@ -2979,6 +2987,8 @@ namespace AvatarTransmute
                 if (!foundBounds)
                     bounds = new Bounds(copy.transform.position + Vector3.up * 0.85f,
                         new Vector3(0.6f, 1.7f, 0.6f));
+                else
+                    bounds.center += cloneOffset;
                 float height = Mathf.Max(bounds.size.y, 0.2f);
                 float defaultDistance = height * 0.55f / Mathf.Tan(16f * Mathf.Deg2Rad) * 1.25f;
                 float minDistance = Mathf.Max(height * 0.1f, 0.05f);

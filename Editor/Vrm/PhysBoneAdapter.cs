@@ -274,14 +274,13 @@ namespace AvatarTransmute
                         }
                         if (options.vrmSpringGravityFalloffPrebend && source.IsVrc && i < activeJoints)
                             joint[SpringGravityPrebend.PendingFalloffProperty] = source.GravityFalloffAt(fraction);
-                        if (source.IsVrc && source.limitType != PhysBoneLimitType.None)
-                        {
-                            JObject pendingLimit = CreatePendingLimit(source, fraction);
-                            if (options.vrmVersion == VrmSpecVersion.Vrm1)
-                                joint[Vrm1SpringLimitWriter.PendingProperty] = pendingLimit;
-                            else
-                                joint[Vrm1SpringLimitWriter.Vrm0PendingProperty] = pendingLimit;
-                        }
+                        // VRM 0.x reads the limit from the Normal/Ultra joint data instead.
+                        if (source.IsVrc && source.limitType != PhysBoneLimitType.None &&
+                            options.vrmVersion == VrmSpecVersion.Vrm1)
+                            joint[Vrm1SpringLimitWriter.PendingProperty] = CreatePendingLimit(source, fraction);
+                        if (Vrm.Vrm0Spec.Vrm1SpecSprings.WritesSpecData(options) && source.IsVrc)
+                            joint[Vrm.Vrm0Spec.Vrm0SpecSecondaryAnimation.JointProperty] =
+                                Vrm.Vrm0Spec.Vrm0SpecSecondaryAnimation.JointData(source, fraction, originalHitRadius, options);
                         joints.Add(joint);
                     }
                     if (hasSyntheticTail)
@@ -302,8 +301,9 @@ namespace AvatarTransmute
                                                ["joints"] = joints,
                                                ["transmuteAutoClothDisabled"] = source.manual != null,
                                                ["transmuteDrapeDisabled"] = source.manual != null || suppressGravity || overrideGravity };
-                    if (options.vrmVersion == VrmSpecVersion.Vrm0 && source.IsVrc)
-                        spring["transmuteCalibrated"] = true;
+                    if (Vrm.Vrm0Spec.Vrm1SpecSprings.WritesSpecData(options) && source.IsVrc)
+                        spring[Vrm.Vrm0Spec.Vrm0SpecSecondaryAnimation.SpringProperty] =
+                            Vrm.Vrm0Spec.Vrm0SpecSecondaryAnimation.SpringData(source);
                     if (options.targetPlatform == TargetPlatform.Cluster)
                     {
                         spring["transmuteManual"] = source.manual != null;
@@ -935,7 +935,6 @@ namespace AvatarTransmute
     {
         internal const string ExtensionName = "VRMC_springBone_limit";
         internal const string PendingProperty = "transmuteSpringLimit";
-        internal const string Vrm0PendingProperty = "transmuteVrm0SpringLimit";
 
         internal static JObject Pending(PhysBoneLimitType type, float maxAngleXDegrees, float maxAngleZDegrees,
             Quaternion limitRotation)

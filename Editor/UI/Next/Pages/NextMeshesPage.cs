@@ -154,6 +154,25 @@ namespace AvatarTransmute
                 options.decimateLockedRendererIds.Add(id);
         }
 
+        internal static int ClampMeshTarget(long triangles, int target)
+        {
+            int maximum = triangles > 0
+                ? (int)Math.Min(int.MaxValue, Math.Max(1L, triangles))
+                : int.MaxValue;
+            return Mathf.Clamp(target, 1, maximum);
+        }
+
+        internal static void SetIndividualTarget(OptimizationOptions options, string id, long triangles, int target)
+        {
+            var rule = FindOrCreateRule(options, id);
+            if (rule == null) return;
+            rule.useTargetTriangles = true;
+            rule.targetTriangles = ClampMeshTarget(triangles, target);
+            rule.useCustomDecimateRatio = false;
+            options.decimateAutoManagedRendererIds?.Remove(id);
+            options.decimateLockedRendererIds?.Remove(id);
+        }
+
         internal static void ResetRatio(OptimizationOptions options, string id)
         {
             if (options == null) return;
@@ -214,6 +233,8 @@ namespace AvatarTransmute
             string text = T("meshes_ratio_value") + " " + Percent(GlobalRatio(options));
             if (options != null && options.decimatePolygons)
                 text += " · " + T("reduce_target") + " " + options.decimateTargetTriangles.ToString("N0");
+            else if (options != null && options.reducePolygons && options.appearanceAwareReduction)
+                text += " · " + T("reduce_target") + " " + options.targetTriangles.ToString("N0");
             return text;
         }
 
@@ -389,6 +410,15 @@ namespace AvatarTransmute
                     targetRow.style.paddingRight = new Length(16f, LengthUnit.Pixel);
                     targetRow.style.paddingBottom = new Length(6f, LengthUnit.Pixel);
 
+                    var targetModeChoices = new[] { T("meshes_ratio"), T("meshes_target_triangles") };
+                    var targetModeSelect = new ShikiSelect(targetModeChoices,
+                        info.Rule != null && info.Rule.useTargetTriangles ? 1 : 0)
+                    { name = "next-mesh-target-mode-" + id };
+                    targetModeSelect.style.minWidth = new Length(128f, LengthUnit.Pixel);
+                    targetModeSelect.style.marginRight = new Length(8f, LengthUnit.Pixel);
+                    targetModeSelect.tooltip = T("meshes_ratio") + " / " + T("meshes_target_triangles");
+                    targetRow.Add(targetModeSelect);
+
                     var ratioLabel = Text(T("meshes_ratio_value"), "at-next__caption");
                     ratioLabel.style.minWidth = new Length(84f, LengthUnit.Pixel);
                     ratioLabel.style.marginRight = new Length(8f, LengthUnit.Pixel);
@@ -402,6 +432,18 @@ namespace AvatarTransmute
                     ratioSlider.style.marginRight = new Length(8f, LengthUnit.Pixel);
                     ratioSlider.tooltip = T("meshes_ratio_value");
                     targetRow.Add(ratioSlider);
+
+                    var targetField = new IntegerField
+                    {
+                        name = "next-mesh-target-count-" + id,
+                        isDelayed = true,
+                        value = info.TargetTriangles
+                    };
+                    targetField.style.flexGrow = 1f;
+                    targetField.style.minWidth = new Length(100f, LengthUnit.Pixel);
+                    targetField.style.marginRight = new Length(8f, LengthUnit.Pixel);
+                    targetField.tooltip = T("meshes_target_triangles");
+                    targetRow.Add(targetField);
 
                     var targetValue = Text(string.Empty, "at-next__data-detail");
                     targetValue.name = "next-mesh-target-" + id;
@@ -466,8 +508,14 @@ namespace AvatarTransmute
                         bool autoManaged = IsAutoManaged(options, id);
                         bool hasOverride = rule != null &&
                             (rule.useCustomDecimateRatio || rule.useTargetTriangles);
+                        bool targetMode = rule != null && rule.useTargetTriangles;
                         overrideToggle.SetValueWithoutNotify(hasOverride && !autoManaged);
                         resetButton.style.display = hasOverride ? DisplayStyle.Flex : DisplayStyle.None;
+                        targetModeSelect.SetValueWithoutNotify(targetMode ? 1 : 0);
+                        ratioLabel.style.display = targetMode ? DisplayStyle.None : DisplayStyle.Flex;
+                        ratioSlider.style.display = targetMode ? DisplayStyle.None : DisplayStyle.Flex;
+                        targetField.style.display = targetMode ? DisplayStyle.Flex : DisplayStyle.None;
+                        targetField.SetValueWithoutNotify(ResolveTargetTriangles(options, rule, triangles));
                         RefreshRatioLabel();
                         RefreshStatus();
                     }
@@ -496,6 +544,30 @@ namespace AvatarTransmute
                     ratioSlider.RegisterValueChangedCallback(evt =>
                     {
                         Edit(o => SetIndividualRatio(o, id, evt.newValue));
+                        RefreshRatioControls();
+                    });
+                    targetModeSelect.RegisterValueChangedCallback(evt =>
+                    {
+                        var rule = session.PageMeshRule(id);
+                        if (evt.newValue == 1)
+                        {
+                            int target = rule != null && rule.useTargetTriangles
+                                ? rule.targetTriangles
+                                : ResolveTargetTriangles(options, rule, triangles);
+                            Edit(o => SetIndividualTarget(o, id, triangles, target));
+                        }
+                        else
+                        {
+                            float ratio = ResolveRatio(options, rule, triangles);
+                            Edit(o => SetIndividualRatio(o, id, ratio));
+                        }
+                        RenderRows();
+                    });
+                    targetField.RegisterValueChangedCallback(evt =>
+                    {
+                        int next = ClampMeshTarget(triangles, evt.newValue);
+                        if (next != evt.newValue) targetField.SetValueWithoutNotify(next);
+                        Edit(o => SetIndividualTarget(o, id, triangles, next));
                         RefreshRatioControls();
                     });
                     ratioButton.clicked += () =>

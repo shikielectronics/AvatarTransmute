@@ -110,6 +110,12 @@ namespace AvatarTransmute
             imported.UnionWith(effective.expressions.Except(manualShapes).Select(b => b.preset)
                 .Concat(effective.expressionMaterials.Except(manualMaterials).Select(b => b.preset)));
             report.findings.AddRange(AutomaticAssignment.AssignExpressions(Avatar, effective).findings);
+            var customScan = VrcCustomExpressionImporter.Analyze(Avatar, effective, register: true);
+            report.findings.AddRange(customScan.Findings);
+            var faceEmoCandidates = customScan.Candidates
+                .Where(candidate => candidate != null && candidate.IsFaceEmo)
+                .GroupBy(candidate => candidate.Name, StringComparer.Ordinal)
+                .ToDictionary(group => group.Key, group => group.First(), StringComparer.Ordinal);
             var settings = effective.expressionSettings;
             if (discoveredClips == null || !ReferenceEquals(discoveredClipsAvatar, Avatar))
             {
@@ -118,7 +124,11 @@ namespace AvatarTransmute
             }
             var clips = discoveredClips;
             bool boneGaze = AutomaticAssignment.TryGetBothEyeBones(Avatar, out _, out _);
-            var presets = VrmExporter.Presets.Concat(settings.Select(s => s.name))
+            var faceEmoCustomNames = new HashSet<string>(faceEmoCandidates.Values
+                .Where(candidate => candidate.IsFaceEmo && !candidate.MappedPreset)
+                .Select(candidate => candidate.Name), StringComparer.Ordinal);
+            var standardPresets = VrmExporter.Presets
+                .Concat(settings.Select(s => s.name).Where(name => !faceEmoCustomNames.Contains(name)))
                 .Where(p => !string.IsNullOrEmpty(p)).Distinct().Select(p =>
             {
                 bool assigned = ExpressionAssignmentStatus.HasUsableAssignment(Avatar, effective, p);
@@ -132,15 +142,21 @@ namespace AvatarTransmute
                 var importedNotes = importedClip == null ? Enumerable.Empty<Finding>() :
                     Report?.findings?.Where(f => f != null && f.path == importedClip.message && f.path != p) ??
                     Enumerable.Empty<Finding>();
+                faceEmoCandidates.TryGetValue(p, out var faceEmo);
+                string source = !assigned ? "exp_unassigned" : importedClip != null ? "exp_fx" : manual.Contains(p) ? "exp_manual" :
+                    notes.Any(f => f.code == "AUTO_EXPRESSION_AMBIGUOUS_CHOSEN" || f.code == "AUTO_AMBIGUOUS")
+                        ? "exp_ambiguous" : "exp_auto";
+                if (faceEmo != null && assigned && !manual.Contains(p) &&
+                    (importedClip == null || faceEmo.MappedPreset))
+                    source = "exp_faceemo";
                 return new NextExpressionPreset
                 {
                     Name = p, Assigned = assigned, Excluded = excluded, UsesEyeBones = usesEyeBones,
                     Imported = imported.Contains(p) || importedClip != null,
                     // AutomaticAssignment leaves neutral alone so the model can use its resting face.
                     Applicable = assigned || (!excluded && p != "neutral" && !usesEyeBones),
-                    Source = !assigned ? "exp_unassigned" : importedClip != null ? "exp_fx" : manual.Contains(p) ? "exp_manual" :
-                        notes.Any(f => f.code == "AUTO_EXPRESSION_AMBIGUOUS_CHOSEN" || f.code == "AUTO_AMBIGUOUS")
-                            ? "exp_ambiguous" : "exp_auto",
+                    Source = source,
+                    SourceLabel = faceEmo?.SourceLabel,
                     Clip = importedClip?.message,
                     Notes = notes.Concat(importedNotes).Where(f => f.severity != Severity.Info).ToArray(),
                     Shapes = effective.expressions.Where(b => b.preset == p).ToArray(),
@@ -148,6 +164,30 @@ namespace AvatarTransmute
                     Settings = settings.Find(s => s.name == p)
                 };
             }).ToArray();
+            var standardNames = new HashSet<string>(standardPresets.Select(preset => preset.Name),
+                StringComparer.Ordinal);
+            var faceEmoPresets = faceEmoCandidates.Values
+                .Where(candidate => !string.IsNullOrEmpty(candidate.Name) &&
+                    candidate.Name != "neutral" &&
+                    !standardNames.Contains(candidate.Name) &&
+                    Array.IndexOf(VrmExporter.Presets, candidate.Name) < 0)
+                .Select(candidate => new NextExpressionPreset
+                {
+                    Name = candidate.Name,
+                    Assigned = ExpressionAssignmentStatus.HasUsableAssignment(Avatar, effective, candidate.Name),
+                    Applicable = !ExpressionAssignmentStatus.AutoExcluded(effective, candidate.Name),
+                    Excluded = ExpressionAssignmentStatus.AutoExcluded(effective, candidate.Name),
+                    Source = "exp_faceemo",
+                    SourceLabel = candidate.SourceLabel,
+                    Group = candidate.Group,
+                    Shapes = effective.expressions.Where(binding => binding.preset == candidate.Name).ToArray(),
+                    Materials = effective.expressionMaterials.Where(binding => binding.preset == candidate.Name).ToArray(),
+                    Notes = report.findings.Where(f => f.path == candidate.Name &&
+                        f.severity != Severity.Info).ToArray(),
+                    Settings = VrcCustomExpressionImporter.SettingsFor(effective, candidate.Name)
+                })
+                .ToArray();
+            var presets = standardPresets.Concat(faceEmoPresets).ToArray();
             expressionAvatar = Avatar;
             expressionKey = key;
             return expressions = new NextExpressions { Options = effective, Presets = presets, Clips = clips };
@@ -247,7 +287,7 @@ namespace AvatarTransmute
 
     internal sealed class NextExpressionPreset
     {
-        internal string Name, Source, Clip;
+        internal string Name, Source, Clip, Group, SourceLabel;
         internal bool Assigned, Applicable, Excluded, UsesEyeBones, Imported;
         internal ExpressionBinding[] Shapes;
         internal ExpressionMaterialBinding[] Materials;

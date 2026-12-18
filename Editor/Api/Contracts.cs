@@ -129,6 +129,8 @@ namespace AvatarTransmute
         // Meshia風の全体目標。既存の比率設定はAdjustを押すまで変更しない。
         public int decimateTargetTriangles = 70000;
         public bool decimateAutoAdjust;
+        // パフォーマンス優先。コアの保護緩和フラグ4つをまとめて有効にする。
+        public bool decimatePerformancePriority;
         public DecimationQualityMode decimationQualityMode = DecimationQualityMode.Fast;
         public List<string> decimateDisabledRendererIds = new List<string>();
         public List<string> decimateLockedRendererIds = new List<string>();
@@ -257,6 +259,12 @@ namespace AvatarTransmute
     public enum SpringConversionMode { Stable = 0 }
     public enum SpringResponseFitMode { Legacy = 0, Compare = 1, Experimental = 2 }
     public enum Vrm0SpringMergeMode { Off = 0, Conservative = 1, Balanced = 2, Aggressive = 3 }
+    // VRM 0.x SpringBone変換方式。Normal = PhysBone→VRM0仕様書方式（参照ソルバーとの軌道一致で係数を同定）。
+    // Ultra = Normal の参照軌道を、書き出し中にPlayモードで実機PhysBoneから採取する（UI書き出しのみ。採取不可時はNormalの参照ソルバー）。
+    public enum Vrm0SpringConversionMode { Normal = 0, Ultra = 1 }
+    // VRM 1.0 SpringBone変換方式。Normal = 参照ソルバーとの軌道一致でVRM 1.0ランタイム（Jointごとの係数・角度制限）の係数を同定。
+    // Ultra = 参照軌道を書き出し中にPlayモードで実機PhysBoneから採取する。旧 Classic（値 0）は削除し、保存済みの 0 は Normal として読む。
+    public enum Vrm1SpringConversionMode { Normal = 0, Ultra = 1 }
     public enum Vrm1SpringMergeMode { Off = 0, Conservative = 1, Balanced = 2, Aggressive = 3 }
     public enum MaterialAlphaMode { Inherit, Cutout, Transparent, Opaque, Source }
     [Serializable]
@@ -376,6 +384,13 @@ namespace AvatarTransmute
         // VRM 0.x専用。複数RootBonesを1つのVRMSpringBoneへ束ね、SpringBoneコンポーネント数を減らす。
         public Vrm0SpringMergeMode vrm0SpringMergeMode = Vrm0SpringMergeMode.Balanced;
         [Range(2, 128)] public int vrm0SpringMergeMaxRootsPerGroup = 32;
+        // VRM 0.x専用。設計は Plans/SPRING_VRM0_SPEC.md。Ultra は揺れ物をより正確に変換する（書き出し中に Play モードへ入る）。
+        public Vrm0SpringConversionMode vrm0SpringConversionMode = Vrm0SpringConversionMode.Normal;
+        // VRM 1.0専用。Normal / Ultra は Plans/SPRING_VRM0_SPEC.md の VRM 1.0 節（評価中、既定は Classic）。
+        public Vrm1SpringConversionMode vrm1SpringConversionMode = Vrm1SpringConversionMode.Normal;
+        // Normal/Ultra: lets World-Immobile chains use the avatar root as center (no swing on locomotion,
+        // but also none when the avatar turns in place). Off by default (theory v4 3.2).
+        public bool springLocomotionSafeCenter;
         // VRM 1.0専用。仕様上独立Rootは1 springへ束ねられないため、祖先方向に連続するSpringChainだけをstitchする。
         public Vrm1SpringMergeMode vrm1SpringMergeMode = Vrm1SpringMergeMode.Balanced;
         [Range(2, 256)] public int vrm1SpringMergeMaxJointsPerSpring = 64;
@@ -432,9 +447,6 @@ namespace AvatarTransmute
         public bool approximateLilToonBacklight;
         // VRM 1.0互換フォールバック。VRMC_springBone_limit非対応ランタイム向けにextended_colliderのInside Sphere/Planeを併設する。
         public bool vrm1LimitColliderFallback;
-        // VRM 0.xオプトイン。親ボーンローカル球コライダー群（Virtual Limit Cage）でPhysBone角度制限を近似する。
-        public bool vrm0VirtualLimitCage;
-        [Range(4, 128)] public int vrm0VirtualLimitCageMaxColliders = 48;
         // PhysBone GravityFalloffを静止姿勢の鉛直成分に応じて減衰する。
         public bool vrmSpringGravityFalloffAngle;
         // 実験的。GravityFalloffの静止姿勢維持のためGLBノード回転をプリベンドしinverseBindMatricesを再計算する（元アセット非破壊）。

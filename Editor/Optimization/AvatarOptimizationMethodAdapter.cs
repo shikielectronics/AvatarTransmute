@@ -188,6 +188,7 @@ namespace AvatarTransmute
             SetField(profile, "decimateRatio", source.decimateRatio);
             SetField(profile, "decimateTargetTriangles", source.decimateTargetTriangles);
             SetField(profile, "decimateAutoAdjust", source.decimateAutoAdjust);
+            SetField(profile, "decimatePerformancePriority", source.decimatePerformancePriority);
             SetField(profile, "decimatePreserveSeams", source.decimatePreserveSeams);
             SetField(profile, "decimationQualityMode", (int)source.decimationQualityMode);
             SetStringList(profile, "decimateDisabledRendererIds", source.decimateDisabledRendererIds);
@@ -261,6 +262,8 @@ namespace AvatarTransmute
             target.decimateRatio = ReadField(profile, "decimateRatio", target.decimateRatio);
             target.decimateTargetTriangles = ReadField(profile, "decimateTargetTriangles", target.decimateTargetTriangles);
             target.decimateAutoAdjust = ReadField(profile, "decimateAutoAdjust", target.decimateAutoAdjust);
+            target.decimatePerformancePriority = ReadField(profile, "decimatePerformancePriority",
+                target.decimatePerformancePriority);
             target.decimatePreserveSeams = ReadField(profile, "decimatePreserveSeams", target.decimatePreserveSeams);
             target.decimationQualityMode = (SHIKI.AvatarOptimization.DecimationQualityMode)Clamp(
                 ReadField(profile, "decimationQualityMode", (int)target.decimationQualityMode), 0, 2);

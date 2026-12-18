@@ -179,7 +179,9 @@ namespace AvatarTransmute
                 SyncExpressionColumnHeights(evt.newRect.height, list, editor, IsCompactExpressionLayout(split)));
             var customHost = Box("at-next__custom-expressions");
             root.Add(customHost);
-            var presetButtons = new System.Collections.Generic.Dictionary<string, (ShikiButton Button, VisualElement Dot, string Label)>(StringComparer.Ordinal);
+            var presetButtons = new System.Collections.Generic.Dictionary<string, (ShikiButton Button, VisualElement Dot, string Label, string Group)>(StringComparer.Ordinal);
+            var groupHeaders = new Dictionary<string, VisualElement>(StringComparer.Ordinal);
+            var renderedPresetOrder = new List<string>();
             VisualElement presetEmptyLabel = null;
             var presetSearch = Search("exp_search", toolbar, value => { query = value; ApplyPresetFilter(); });
             var createCustom = new ShikiIconButton(T("exp_create_custom"), "plus", CreateCustomExpression)
@@ -205,6 +207,12 @@ namespace AvatarTransmute
                     bool visible = Matches(query, pair.Key, pair.Value.Label);
                     pair.Value.Button.style.display = visible ? DisplayStyle.Flex : DisplayStyle.None;
                     if (visible) visibleCount++;
+                }
+                foreach (var pair in groupHeaders)
+                {
+                    bool visible = presetButtons.Any(item => string.Equals(item.Value.Group, pair.Key,
+                        StringComparison.Ordinal) && item.Value.Button.style.display == DisplayStyle.Flex);
+                    pair.Value.style.display = visible ? DisplayStyle.Flex : DisplayStyle.None;
                 }
                 if (presetEmptyLabel != null)
                     presetEmptyLabel.style.display = visibleCount == 0 ? DisplayStyle.Flex : DisplayStyle.None;
@@ -267,31 +275,88 @@ namespace AvatarTransmute
                 StyleDot(entry.Dot, item);
             }
 
+            bool PresetListMatches(NextExpressionPreset[] items)
+            {
+                if (presetButtons.Count != items.Length ||
+                    renderedPresetOrder.Count != items.Length) return false;
+                for (int index = 0; index < items.Length; index++)
+                {
+                    var item = items[index];
+                    if (!presetButtons.TryGetValue(item.Name, out var entry)) return false;
+                    if (!string.Equals(entry.Label, PresetLabel(item.Name), StringComparison.Ordinal)) return false;
+                    if (!string.Equals(entry.Group ?? "", item.Group ?? "", StringComparison.Ordinal))
+                        return false;
+                    if (!string.Equals(renderedPresetOrder[index], item.Name, StringComparison.Ordinal))
+                        return false;
+                }
+                return true;
+            }
+
             void RenderList(bool hasClips)
             {
-                presetList.Clear();
-                presetButtons.Clear();
-                foreach (var item in dataCache.Presets.OrderBy(p => PresetOrder(p.Name)))
+                var items = dataCache.Presets
+                    .OrderBy(p => string.IsNullOrEmpty(p.Group) ? 0 : 1)
+                    .ThenBy(p => p.Group ?? "", StringComparer.OrdinalIgnoreCase)
+                    .ThenBy(p => PresetOrder(p.Name))
+                    .ThenBy(p => p.Name, StringComparer.Ordinal)
+                    .ToArray();
+                if (!PresetListMatches(items))
                 {
-                    string label = PresetLabel(item.Name);
-                    var button = new ShikiButton(label, ShikiButtonVariant.Ghost, onClick: () =>
+                    presetButtons.Clear();
+                    groupHeaders.Clear();
+                    renderedPresetOrder.Clear();
+                    presetEmptyLabel = null;
+                    presetList.Clear();
+                    string currentGroup = null;
+                    foreach (var item in items)
                     {
-                        selected = item.Name;
-                        Render();
-                    });
-                    button.AddToClassList("at-next__expression-preset");
-                    if (item.Name == "blink") button.name = "next-expression-blink";
-                    button.EnableInClassList("at-next__expression-preset--selected", selected == item.Name);
-                    button.tooltip = StatusTooltip(item, hasClips);
-                    var indicator = Box("at-next__expression-dot");
-                    StyleDot(indicator, item);
-                    indicator.pickingMode = PickingMode.Ignore;
-                    button.Add(indicator);
-                    presetList.Add(button);
-                    presetButtons[item.Name] = (button, indicator, label);
+                        if (!string.IsNullOrEmpty(item.Group) &&
+                            !string.Equals(currentGroup, item.Group, StringComparison.Ordinal))
+                        {
+                            currentGroup = item.Group;
+                            var header = Text(item.Group, "at-next__caption");
+                            header.AddToClassList("at-next__expression-group");
+                            header.pickingMode = PickingMode.Ignore;
+                            groupHeaders[item.Group] = header;
+                            presetList.Add(header);
+                        }
+                        string label = PresetLabel(item.Name);
+                        string presetName = item.Name;
+                        var button = new ShikiButton(label, ShikiButtonVariant.Ghost, onClick: () =>
+                        {
+                            selected = presetName;
+                            Render();
+                        });
+                        button.AddToClassList("at-next__expression-preset");
+                        if (item.Name == "blink") button.name = "next-expression-blink";
+                        button.tooltip = StatusTooltip(item, hasClips);
+                        var indicator = Box("at-next__expression-dot");
+                        StyleDot(indicator, item);
+                        indicator.pickingMode = PickingMode.Ignore;
+                        button.Add(indicator);
+                        if (!string.IsNullOrEmpty(item.SourceLabel))
+                        {
+                            var source = Text(item.SourceLabel, "at-next__expression-source");
+                            source.pickingMode = PickingMode.Ignore;
+                            button.Add(source);
+                        }
+                        presetList.Add(button);
+                        presetButtons[item.Name] = (button, indicator, label, item.Group);
+                        renderedPresetOrder.Add(item.Name);
+                    }
                 }
-                presetEmptyLabel = Text(T("page_no_matches"), "at-next__data-empty");
-                presetList.Add(presetEmptyLabel);
+                if (presetEmptyLabel == null || !presetList.Contains(presetEmptyLabel))
+                {
+                    presetEmptyLabel = Text(T("page_no_matches"), "at-next__data-empty");
+                    presetList.Add(presetEmptyLabel);
+                }
+                foreach (var item in items)
+                {
+                    if (!presetButtons.TryGetValue(item.Name, out var entry)) continue;
+                    entry.Button.EnableInClassList("at-next__expression-preset--selected", selected == item.Name);
+                    entry.Button.tooltip = StatusTooltip(item, hasClips);
+                    StyleDot(entry.Dot, item);
+                }
                 ApplyPresetFilter();
             }
 
@@ -317,10 +382,23 @@ namespace AvatarTransmute
                 card.Body.Add(Text(T("exp_custom_title"), "at-next__data-name"));
                 card.Body.Add(Text(T("exp_custom_desc"), "at-next__conversion-note"));
                 var scan = CustomScan();
-                if (scan.Candidates.Count == 0)
+                var candidates = scan.Candidates
+                    .Where(candidate => candidate != null &&
+                        !(candidate.IsFaceEmo && candidate.MappedPreset))
+                    .ToList();
+                if (candidates.Count == 0)
                     card.Body.Add(Text(T("exp_custom_empty"), "at-next__data-empty"));
-                foreach (var candidate in scan.Candidates)
+                string currentGroup = null;
+                foreach (var candidate in candidates)
                 {
+                    if (!string.IsNullOrEmpty(candidate.Group) &&
+                        !string.Equals(currentGroup, candidate.Group, StringComparison.Ordinal))
+                    {
+                        currentGroup = candidate.Group;
+                        var groupLabel = Text(candidate.Group, "at-next__caption");
+                        groupLabel.AddToClassList("at-next__expression-group");
+                        card.Body.Add(groupLabel);
+                    }
                     bool manual = candidate.ExistingManual;
                     bool selected = manual || candidate.Enabled;
                     var line = Box("at-next__expression-binding");
@@ -353,6 +431,8 @@ namespace AvatarTransmute
                     details.tooltip = F("exp_custom_menu", candidate.MenuPath);
                     line.Add(details);
                     line.Add(Text(F("exp_custom_morphs", candidate.Bindings.Count), "at-next__conversion-note"));
+                    if (!string.IsNullOrEmpty(candidate.SourceLabel))
+                        line.Add(Text(candidate.SourceLabel, "at-next__expression-source"));
                     card.Body.Add(line);
                     card.Body.Add(Text(F("exp_custom_source_states",
                         string.IsNullOrEmpty(candidate.Source) ? candidate.ClipName : candidate.Source),

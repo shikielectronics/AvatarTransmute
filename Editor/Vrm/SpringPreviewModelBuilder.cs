@@ -119,16 +119,7 @@ namespace AvatarTransmute.Vrm
             if (springs == null)
                 return model;
 
-            if (!isVrm0 && workingOptions.springResponseFitMode != SpringResponseFitMode.Legacy)
-            {
-                SpringResponseFitBridge.ConvertSprings(glb, vrmStub, stagedAvatarRoot, ids,
-                    springs, workingOptions, report);
-            }
-            else
-            {
-                SpringGravityPrebend.Apply(glb, vrmStub, springs, workingOptions, report);
-            }
-
+            // Normal/Ultra (both VRM versions) fit gravity against the unbent rest pose, exactly like the export.
             if (isVrm0)
             {
                 var secondaryAnimation = Vrm0Compatibility.SecondaryAnimation(glb, springs, workingOptions, report);
@@ -136,6 +127,7 @@ namespace AvatarTransmute.Vrm
             }
             else
             {
+                Vrm.Vrm0Spec.Vrm1SpecSprings.Apply(glb.Nodes, springs, workingOptions, report);
                 StableSpringConversion.FinalizeVrm1SpringColliders(glb.Nodes, springs, report);
                 PopulateFromVrm1(model, springs, glb.Nodes, nodeToTransform);
             }

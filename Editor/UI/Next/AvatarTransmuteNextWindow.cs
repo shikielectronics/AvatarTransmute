@@ -1012,6 +1012,13 @@ namespace AvatarTransmute
             OpenAdvancedPage(NextPage.Export);
         }
 
+        private void CreateFinalCopy()
+        {
+            if (!session.Avatar) return;
+            session.BakeModularAvatarCopy();
+            RefreshAvatar();
+        }
+
         private void RefreshPage()
         {
             var body = shell.MainContent.contentContainer;
@@ -1027,7 +1034,7 @@ namespace AvatarTransmute
             {
                 case NextPage.Overview:
                     NextOverviewPage.Build(content, session, snapshot, lastOutput, RunValidation, Navigate,
-                        OpenAvatarPicker, () => OpenAdvancedPage(NextPage.Export), EnableNdmfBake);
+                        OpenAvatarPicker, () => OpenAdvancedPage(NextPage.Export), EnableNdmfBake, CreateFinalCopy);
                     break;
                 case NextPage.Materials:
                     NextMaterialsPage.Build(content, session, isAdvanced, OnPageSettingsChanged);

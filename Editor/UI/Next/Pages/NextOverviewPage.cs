@@ -12,7 +12,7 @@ namespace AvatarTransmute
     {
         internal static void Build(VisualElement root, AvatarTransmuteSession session, NextAvatarSnapshot avatar,
             ExportResult lastOutput, Action validate, Action<NextPage> navigate, Action chooseAvatar, Action openHumanoid,
-            Action openNdmf)
+            Action openNdmf, Action createFinalCopy)
         {
             string eligibility = session.EligibilityKey;
             var report = session.LastValidation;
@@ -72,9 +72,16 @@ namespace AvatarTransmute
             root.Add(methodCard);
             if (avatar.PendingNdmf)
             {
+                var alertActions = Box("at-next__alert-actions");
+                var createFinalCopyButton = Button("create_final_copy", createFinalCopy, ShikiButtonVariant.Primary);
+                createFinalCopyButton.name = "next-create-final-copy";
+                alertActions.Add(createFinalCopyButton);
+                var chooseCopyButton = Button("choose_avatar", chooseAvatar);
+                chooseCopyButton.AddToClassList("at-next__alert-action--offset");
+                alertActions.Add(chooseCopyButton);
                 standaloneAlert = new ShikiAlert(ShikiAlertVariant.Warning,
                     Localizer.Get("ui.window.preview_requires_final_copy"), null,
-                    Button("choose_avatar", chooseAvatar)) { name = "next-standalone-copy-required" };
+                    alertActions) { name = "next-standalone-copy-required" };
                 standaloneAlert.style.display = currentMethod == AvatarOptimizationMethod.StandaloneAdo
                     ? DisplayStyle.Flex : DisplayStyle.None;
                 root.Add(standaloneAlert);

@@ -17,6 +17,7 @@ namespace AvatarTransmute
         internal string ControlType = "";
         internal bool IsBinary = true;
         internal int PosePriority;
+        internal FaceEmoExpressionInfo FaceEmo;
         internal List<ExpressionMenuAssignment> Assignments = new List<ExpressionMenuAssignment>();
 
         internal IEnumerable<ExpressionMenuAssignment> EffectiveAssignments()
@@ -39,6 +40,14 @@ namespace AvatarTransmute
         internal float ParameterValue;
         internal string Source;
         internal string ClipName;
+        internal string Group;
+        internal string SourceLabel;
+        internal bool IsFaceEmo;
+        internal bool MappedPreset;
+        internal bool MergedIntoExisting;
+        internal ExpressionOverride OverrideBlink;
+        internal ExpressionOverride OverrideLookAt;
+        internal ExpressionOverride OverrideMouth;
         internal bool IsBinary;
         internal bool Enabled;
         internal bool ExistingManual;
@@ -134,15 +143,10 @@ namespace AvatarTransmute
             {
                 ExpressionAssignmentStatus.NormalizeLists(options);
 
-                var entries = (menuEntries ?? DiscoverMenuEntries(root, scan.Findings))
+                var rawEntries = (menuEntries ?? DiscoverMenuEntries(root, scan.Findings))
                     .Where(entry => entry != null && entry.EffectiveAssignments().Any())
-                    .OrderBy(entry => entry.MenuPath, StringComparer.Ordinal)
-                    .ThenBy(entry => entry.PosePriority)
-                    .ThenBy(entry => entry.Label, StringComparer.Ordinal)
-                    .ThenBy(entry => entry.Parameter, StringComparer.Ordinal)
-                    .ThenBy(entry => entry.Value)
                     .ToList();
-                scan.MenuEntryCount = entries.Count;
+                scan.MenuEntryCount = rawEntries.Count;
 
                 if (customDiscovery && CustomExpressionsEnabled(root) && HasUnprocessedModularAvatar(root))
                 {
@@ -152,6 +156,25 @@ namespace AvatarTransmute
 
                 var controllerList = (controllers ?? DiscoverFxControllers(root))
                     .Where(controller => controller).Distinct().ToList();
+                var faceEmo = FaceEmoExpressionImporter.Describe(root, controllerList, rawEntries);
+                if (faceEmo.Detected)
+                {
+                    scan.Findings.AddRange(faceEmo.Findings);
+                    controllerList = new[] { faceEmo.Controller }
+                        .Concat(controllerList.Where(controller => controller != faceEmo.Controller))
+                        .Where(controller => controller).Distinct().ToList();
+                    rawEntries = rawEntries
+                        .Where(entry => !FaceEmoExpressionImporter.IsFaceEmoParameter(entry)).ToList();
+                }
+                var entries = rawEntries.Concat(faceEmo.Entries)
+                    .OrderBy(entry => entry.MenuPath, StringComparer.Ordinal)
+                    .ThenBy(entry => entry.PosePriority)
+                    .ThenBy(entry => entry.Label, StringComparer.Ordinal)
+                    .ThenBy(entry => entry.Parameter, StringComparer.Ordinal)
+                    .ThenBy(entry => entry.Value)
+                    .ToList();
+                scan.MenuEntryCount = entries.Count;
+
                 if (controllerList.Count == 0)
                 {
                     if (entries.Count > 0)
@@ -189,6 +212,8 @@ namespace AvatarTransmute
 
                 if (entries.Count == 0)
                 {
+                    if (faceEmo.Detected)
+                        FaceEmoExpressionImporter.RegisterDefaultFace(root, options, scan, faceEmo, register);
                     scan.Succeeded = true;
                     Store(options, scan);
                     return scan;
@@ -200,9 +225,13 @@ namespace AvatarTransmute
                         root.name, Localizer.Get("expression.custom.state_behaviour")));
                 }
 
-                using var sampler = ExpressionAnimatorSampler.Create(root, controllerList[0],
-                    controllerKinds, expressionKinds, defaults, out string samplerFailure);
-                if (sampler == null)
+                bool needsSampler = entries.Any(entry => entry.FaceEmo == null);
+                string samplerFailure = null;
+                using var sampler = needsSampler
+                    ? ExpressionAnimatorSampler.Create(root, controllerList[0],
+                        controllerKinds, expressionKinds, defaults, out samplerFailure)
+                    : null;
+                if (needsSampler && sampler == null)
                 {
                     scan.Findings.Add(new Finding(Severity.Warning, "CUSTOM_EXPRESSION_ANIMATOR_UNAVAILABLE",
                         root.name, Localizer.Format("expression.custom.animator_unavailable",
@@ -223,6 +252,32 @@ namespace AvatarTransmute
                     {
                         scan.Findings.Add(new Finding(Severity.Info, "CUSTOM_EXPRESSION_GESTURE_SKIPPED",
                             entry.MenuPath, Localizer.Format("expression.custom.gesture_skipped", entry.Label)));
+                        continue;
+                    }
+
+                    if (entry.FaceEmo != null)
+                    {
+                        var sampledBindings = FaceEmoExpressionImporter.SampleClip(root,
+                            entry.FaceEmo.Clip, entry.FaceEmo.StateName, out bool partial,
+                            out string failure);
+                        if (sampledBindings == null || sampledBindings.Count == 0)
+                        {
+                            scan.Findings.Add(new Finding(Severity.Warning,
+                                "FACEEMO_EXPRESSION_SKIPPED", entry.MenuPath,
+                                Localizer.Format("expression.faceemo.skipped", entry.Label,
+                                    failure ?? Localizer.Get("expression.faceemo.no_shapes"))));
+                            continue;
+                        }
+                        foreach (var binding in sampledBindings)
+                            binding.preset = entry.FaceEmo.StateName;
+                        pending.Add(new PendingCandidate
+                        {
+                            Entry = entry,
+                            Bindings = sampledBindings,
+                            Partial = partial,
+                            TimeVarying = false,
+                            Source = entry.FaceEmo.Clip.name
+                        });
                         continue;
                     }
 
@@ -411,6 +466,8 @@ namespace AvatarTransmute
                 }
 
                 AssignNamesAndRegister(scan, options, pending, register);
+                if (faceEmo.Detected)
+                    FaceEmoExpressionImporter.RegisterDefaultFace(root, options, scan, faceEmo, register);
                 scan.Succeeded = true;
                 scan.Registered = register;
                 Store(options, scan);
@@ -448,15 +505,75 @@ namespace AvatarTransmute
             var desired = new List<(string Name, ExpressionBinding Binding)>();
             var toRemove = new List<(string Name, AutoBindingKey Key)>();
             var clearNames = new List<string>();
+            var faceEmoSignatures = new HashSet<string>(StringComparer.Ordinal);
 
             foreach (var item in pending)
             {
                 string label = FirstNonEmpty(item.Entry.Label, item.Source, item.Entry.Parameter,
                     item.Bindings[0].blendShape, "Expression");
+                var faceEmo = item.Entry.FaceEmo;
+                if (faceEmo != null && !faceEmoSignatures.Add(BindingSignature(item.Bindings)))
+                {
+                    scan.Findings.Add(new Finding(Severity.Info, "FACEEMO_EXPRESSION_MERGED", label,
+                        Localizer.Format("expression.faceemo.merged", label, item.Entry.MenuPath)));
+                    continue;
+                }
+
                 string baseName = NormalizeName(label);
                 if (string.IsNullOrEmpty(baseName)) baseName = NormalizeName(item.Entry.Parameter);
                 if (string.IsNullOrEmpty(baseName)) baseName = NormalizeName(item.Source);
                 if (string.IsNullOrEmpty(baseName)) baseName = "Expression";
+                string mappedPreset = faceEmo?.MappedPreset;
+                bool presetMapped = !string.IsNullOrEmpty(mappedPreset) &&
+                    (presetNames.Contains(mappedPreset) || mappedPreset == "neutral");
+                if (presetMapped)
+                {
+                    string mappedName = mappedPreset;
+                    foreach (var binding in item.Bindings) binding.preset = mappedName;
+                    bool mappedExcluded = ExpressionAssignmentStatus.AutoExcluded(options, mappedName);
+                    bool hasExisting = HasAnyAssignment(options, mappedName, registry);
+                    var mapped = new VrcCustomExpressionCandidate
+                    {
+                        Name = mappedName,
+                        Label = label,
+                        MenuPath = item.Entry.MenuPath,
+                        Parameter = item.Entry.Parameter,
+                        ParameterValue = item.Entry.Value,
+                        Source = item.Source,
+                        ClipName = item.Source,
+                        Group = faceEmo.Group,
+                        SourceLabel = faceEmo.SourceLabel,
+                        IsFaceEmo = true,
+                        MappedPreset = true,
+                        MergedIntoExisting = hasExisting,
+                        OverrideBlink = faceEmo.BlinkDisabled ? ExpressionOverride.block : ExpressionOverride.none,
+                        OverrideMouth = faceEmo.MouthMorphCancel ? ExpressionOverride.block : ExpressionOverride.none,
+                        IsBinary = true,
+                        ExistingManual = hasExisting,
+                        Enabled = !mappedExcluded,
+                        Partial = item.Partial,
+                        TimeVarying = item.TimeVarying,
+                        Bindings = item.Bindings
+                    };
+                    if (register)
+                    {
+                        if (!mappedExcluded) EnsureExpressionSettings(options, mapped);
+                        if (!hasExisting && !mappedExcluded)
+                            foreach (var binding in item.Bindings) desired.Add((mappedName, binding));
+                    }
+                    if (mappedExcluded)
+                        scan.Findings.Add(new Finding(Severity.Info, "FACEEMO_EXPRESSION_DISABLED", mappedName,
+                            Localizer.Format("expression.faceemo.disabled", label, mappedName)));
+                    else if (hasExisting)
+                        scan.Findings.Add(new Finding(Severity.Info, "FACEEMO_EXPRESSION_MERGED", mappedName,
+                            Localizer.Format("expression.faceemo.merged", label, item.Entry.MenuPath)));
+                    else
+                        scan.Findings.Add(new Finding(Severity.Info, "FACEEMO_EXPRESSION_MAPPED", mappedName,
+                            Localizer.Format("expression.faceemo.mapped", label, mappedName,
+                                item.Entry.MenuPath)));
+                    scan.Candidates.Add(mapped);
+                    continue;
+                }
                 if (presetNames.Contains(baseName))
                 {
                     scan.Findings.Add(new Finding(Severity.Info, "CUSTOM_EXPRESSION_PRESET_CONFLICT",
@@ -489,6 +606,13 @@ namespace AvatarTransmute
                     ParameterValue = item.Entry.Value,
                     Source = item.Source,
                     ClipName = item.Source,
+                    Group = faceEmo?.Group,
+                    SourceLabel = faceEmo?.SourceLabel,
+                    IsFaceEmo = faceEmo != null,
+                    OverrideBlink = faceEmo != null && faceEmo.BlinkDisabled
+                        ? ExpressionOverride.block : ExpressionOverride.none,
+                    OverrideMouth = faceEmo != null && faceEmo.MouthMorphCancel
+                        ? ExpressionOverride.block : ExpressionOverride.none,
                     IsBinary = item.Entry.IsBinary,
                     Partial = item.Partial,
                     TimeVarying = item.TimeVarying,
@@ -513,6 +637,7 @@ namespace AvatarTransmute
                     {
                         foreach (var binding in item.Bindings)
                             desired.Add((name, binding));
+                        if (faceEmo != null) EnsureExpressionSettings(options, candidate);
                     }
                 }
 
@@ -522,6 +647,10 @@ namespace AvatarTransmute
                 else if (excluded)
                     scan.Findings.Add(new Finding(Severity.Info, "CUSTOM_EXPRESSION_DISABLED", name,
                         Localizer.Format("expression.custom.disabled", label, name)));
+                else if (faceEmo != null)
+                    scan.Findings.Add(new Finding(Severity.Info, "FACEEMO_EXPRESSION_IMPORTED", name,
+                        Localizer.Format("expression.faceemo.imported", label, item.Bindings.Count, name,
+                            item.Entry.MenuPath)));
                 else
                     scan.Findings.Add(new Finding(Severity.Info, "CUSTOM_EXPRESSION_IMPORTED", name,
                         Localizer.Format("expression.custom.imported", label, item.Bindings.Count, name,
@@ -569,6 +698,52 @@ namespace AvatarTransmute
             }
         }
 
+        private static string BindingSignature(IEnumerable<ExpressionBinding> bindings) =>
+            string.Join(";", (bindings ?? Enumerable.Empty<ExpressionBinding>())
+                .Where(binding => binding != null)
+                .OrderBy(binding => binding.rendererId, StringComparer.Ordinal)
+                .ThenBy(binding => binding.blendShape, StringComparer.Ordinal)
+                .Select(binding => binding.rendererId + "|" + binding.blendShape + "|" +
+                    binding.weight.ToString("R", System.Globalization.CultureInfo.InvariantCulture)));
+
+        private static bool HasAnyAssignment(VrmExportOptions options, string name, AutoBindingRegistry registry)
+        {
+            if (options.expressions.Any(binding => binding != null &&
+                string.Equals(binding.preset, name, StringComparison.Ordinal))) return true;
+            if (options.expressionMaterials.Any(binding => binding != null &&
+                string.Equals(binding.preset, name, StringComparison.Ordinal))) return true;
+            if (options.expressionSettings.Any(setting => setting != null &&
+                string.Equals(setting.name, name, StringComparison.Ordinal))) return true;
+            return registry != null && registry.ByName.TryGetValue(name, out var keys) && keys.Count > 0;
+        }
+
+        private static void EnsureExpressionSettings(VrmExportOptions options,
+            VrcCustomExpressionCandidate candidate)
+        {
+            if (options == null || candidate == null || string.IsNullOrEmpty(candidate.Name)) return;
+            ExpressionAssignmentStatus.NormalizeLists(options);
+            var settings = options.expressionSettings.Find(setting => setting != null &&
+                string.Equals(setting.name, candidate.Name, StringComparison.Ordinal));
+            if (settings == null)
+            {
+                settings = new ExpressionSettings
+                {
+                    name = candidate.Name,
+                    isBinary = candidate.IsBinary
+                };
+                options.expressionSettings.Add(settings);
+            }
+            if (settings.overrideBlink == ExpressionOverride.none &&
+                candidate.OverrideBlink != ExpressionOverride.none)
+                settings.overrideBlink = candidate.OverrideBlink;
+            if (settings.overrideLookAt == ExpressionOverride.none &&
+                candidate.OverrideLookAt != ExpressionOverride.none)
+                settings.overrideLookAt = candidate.OverrideLookAt;
+            if (settings.overrideMouth == ExpressionOverride.none &&
+                candidate.OverrideMouth != ExpressionOverride.none)
+                settings.overrideMouth = candidate.OverrideMouth;
+        }
+
         private static bool HasManual(VrmExportOptions options, string name, List<AutoBindingKey> autoKeys)
         {
             foreach (var binding in options.expressions)
@@ -601,6 +776,7 @@ namespace AvatarTransmute
             var registry = Registry(options);
             registry.ByName.TryGetValue(candidate.Name, out var autoKeys);
             if (HasManual(options, candidate.Name, autoKeys)) return;
+            if (candidate.IsFaceEmo) EnsureExpressionSettings(options, candidate);
             if (autoKeys != null)
             {
                 options.expressions.RemoveAll(binding => binding != null &&
@@ -665,9 +841,9 @@ namespace AvatarTransmute
             {
                 name = name,
                 isBinary = candidate.IsBinary,
-                overrideBlink = ExpressionOverride.none,
-                overrideLookAt = ExpressionOverride.none,
-                overrideMouth = ExpressionOverride.none
+                overrideBlink = candidate.OverrideBlink,
+                overrideLookAt = candidate.OverrideLookAt,
+                overrideMouth = candidate.OverrideMouth
             };
         }
 
@@ -918,22 +1094,39 @@ namespace AvatarTransmute
             var result = new List<RuntimeAnimatorController>();
             if (!root) return result;
             var descriptor = FindDescriptor(root);
-            if (!descriptor) return result;
-            using var data = new SerializedObject(descriptor);
-            var customExpressions = data.FindProperty("customExpressions");
-            if (customExpressions != null && !customExpressions.boolValue) return result;
-            var layers = data.FindProperty("baseAnimationLayers");
-            if (layers == null || !layers.isArray) return result;
-            for (int index = 0; index < layers.arraySize; index++)
+            if (descriptor)
             {
-                var layer = layers.GetArrayElementAtIndex(index);
-                var type = layer.FindPropertyRelative("type");
-                if (type == null || type.propertyType != SerializedPropertyType.Enum ||
-                    type.enumValueIndex < 0 || type.enumValueIndex >= type.enumNames.Length ||
-                    type.enumNames[type.enumValueIndex] != "FX") continue;
-                var isDefault = layer.FindPropertyRelative("isDefault");
-                if (isDefault != null && isDefault.boolValue) continue;
-                if (layer.FindPropertyRelative("animatorController")?.objectReferenceValue
+                using var data = new SerializedObject(descriptor);
+                var customExpressions = data.FindProperty("customExpressions");
+                if (customExpressions != null && !customExpressions.boolValue) return result;
+                var layers = data.FindProperty("baseAnimationLayers");
+                if (layers != null && layers.isArray)
+                {
+                    for (int index = 0; index < layers.arraySize; index++)
+                    {
+                        var layer = layers.GetArrayElementAtIndex(index);
+                        var type = layer.FindPropertyRelative("type");
+                        if (type == null || type.propertyType != SerializedPropertyType.Enum ||
+                            type.enumValueIndex < 0 || type.enumValueIndex >= type.enumNames.Length ||
+                            type.enumNames[type.enumValueIndex] != "FX") continue;
+                        var isDefault = layer.FindPropertyRelative("isDefault");
+                        if (isDefault != null && isDefault.boolValue) continue;
+                        if (layer.FindPropertyRelative("animatorController")?.objectReferenceValue
+                            is RuntimeAnimatorController controller && controller)
+                            result.Add(controller);
+                    }
+                }
+            }
+            foreach (var component in root.GetComponentsInChildren<Component>(true))
+            {
+                if (!component) continue;
+                string typeName = component.GetType().Name;
+                if (typeName != "ModularAvatarMergeAnimator" &&
+                    !(typeName.EndsWith("MergeAnimator", StringComparison.Ordinal) &&
+                      (component.GetType().Namespace ?? "").StartsWith("nadena.dev.modular_avatar",
+                          StringComparison.Ordinal))) continue;
+                using var data = new SerializedObject(component);
+                if (data.FindProperty("animator")?.objectReferenceValue
                     is RuntimeAnimatorController controller && controller)
                     result.Add(controller);
             }

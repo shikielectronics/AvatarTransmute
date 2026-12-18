@@ -1,6 +1,7 @@
 using System;
 using System.Linq;
 using SHIKI.AvatarOptimization;
+using SHIKI.AvatarOptimization.Pipeline.Passes;
 
 namespace AvatarTransmute
 {
@@ -9,7 +10,7 @@ namespace AvatarTransmute
         internal static OptimizationConfig ToCoreConfig(OptimizationOptions source)
         {
             if (source == null) throw new ArgumentNullException(nameof(source));
-            return new OptimizationConfig
+            var config = new OptimizationConfig
             {
                 reducePolygons = source.reducePolygons,
                 decimatePolygons = source.decimatePolygons,
@@ -79,6 +80,11 @@ namespace AvatarTransmute
                 outputFolder = source.outputFolder,
                 meshRules = source.meshRules?.Select(ToCoreRule).Where(r => r != null).ToList() ?? new System.Collections.Generic.List<SHIKI.AvatarOptimization.MeshOptimizationRule>()
             };
+            if (source.decimatePerformancePriority)
+                MeshDecimationRules.SetPerformancePriority(config, true);
+            if (source.decimatePerformancePriority && source.reducePolygons && source.decimatePolygons)
+                config.decimateAutoAdjust = true;
+            return config;
         }
 
         internal static SHIKI.AvatarOptimization.MeshOptimizationRule ToCoreRule(MeshRule rule)

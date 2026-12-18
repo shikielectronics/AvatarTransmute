@@ -65,6 +65,15 @@ namespace AvatarTransmute
             new Color(ByteToWorkingLinear(c.r), ByteToWorkingLinear(c.g),
                 ByteToWorkingLinear(c.b), c.a * (1f / 255f));
 
+        internal static byte WorkingLinearToByte(float value) =>
+            WorkingColorSpaceIsLinear ? LinearToSrgbByte(value) : FloatToByte(value);
+
+        // Convert a working-color-space value back to an sRGB-encoded byte. Alpha is
+        // supplied separately because it is a linear coefficient and is never encoded.
+        internal static Color32 FromWorkingLinear(Color working, byte alpha) =>
+            new Color32(WorkingLinearToByte(working.r), WorkingLinearToByte(working.g),
+                WorkingLinearToByte(working.b), alpha);
+
         // Matches the GPU sampler used by lilToon: linearize each texel first, then
         // interpolate in the working color space. Point sampling stays nearest-neighbor.
         internal static Color SampleTextureLinear(Color32[] pixels, int width, int height,

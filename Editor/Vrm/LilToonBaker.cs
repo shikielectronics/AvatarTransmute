@@ -248,6 +248,18 @@ namespace AvatarTransmute
                     if (!(tex is Texture2D)) throw new InvalidOperationException(source.name + ": ベイク画像はTexture2Dのみ対応しています。");
                     width = Mathf.Max(width, tex.width); height = Mathf.Max(height, tex.height);
                 }
+                // Reflection attenuates the baked diffuse by the metallic gloss map.
+                // Preserve that map's texel grid even when _MainTex is empty.
+                if (F(source, "_UseReflection") != 0 && F(source, "_Metallic") > 0)
+                {
+                    var metallicMap = source.HasProperty("_MetallicGlossMap")
+                        ? source.GetTexture("_MetallicGlossMap") : null;
+                    if (metallicMap is Texture2D metallicTexture)
+                    {
+                        width = Mathf.Max(width, metallicTexture.width);
+                        height = Mathf.Max(height, metallicTexture.height);
+                    }
+                }
                 // UV域全体を合成するため、レイヤー毎の画像サイズが異なっても同じUV域を保持する。
                 float ratio = Mathf.Min(1, (float)maxSize / Mathf.Max(width, height));
                 width = Mathf.Max(1, Mathf.RoundToInt(width * ratio)); height = Mathf.Max(1, Mathf.RoundToInt(height * ratio));
@@ -689,6 +701,68 @@ namespace AvatarTransmute
             internal bool matcap1Applied, matcap2Applied, reflectionApplied;
         }
 
+        // Reproduces lilToon's metallic diffuse attenuation in lilReflection:
+        //   fd.col.rgb = fd.col.rgb - metallic * fd.col.rgb;
+        // where metallic = _Metallic * _MetallicGlossMap.r(_MetallicGlossMap_ST * uvMain).
+        // The shader stores fd.albedo before this step, so callers that evaluate MatCap or
+        // other MainStrength factors must keep a pre-attenuation albedo reference.
+        // Modifies pixels in place and returns the number of changed pixels.
+        internal static int ApplyMetallicDiffuseAttenuation(Color32[] pixels, int width, int height,
+            Material source, int maxSize)
+        {
+            if (pixels == null || pixels.Length == 0 || !source || width <= 0 || height <= 0) return 0;
+            if (F(source, "_UseReflection") == 0) return 0;
+            float metallic = Mathf.Clamp01(F(source, "_Metallic"));
+            if (!(metallic > 0f)) return 0;
+
+            var glossMap = source.HasProperty("_MetallicGlossMap")
+                ? source.GetTexture("_MetallicGlossMap") : null;
+            Color32[] glossPixels = null;
+            int glossWidth = 0, glossHeight = 0;
+            Vector2 glossScale = Vector2.one, glossOffset = Vector2.zero;
+            TextureWrapMode glossWrapU = TextureWrapMode.Repeat, glossWrapV = TextureWrapMode.Repeat;
+            FilterMode glossFilter = FilterMode.Bilinear;
+            // Non-Texture2D maps cannot be sampled safely; ignore them and keep the uniform _Metallic.
+            if (glossMap is Texture2D glossTexture)
+            {
+                glossPixels = TextureEncoder.ReadPixels(glossTexture, Mathf.Max(4, maxSize), false,
+                    out glossWidth, out glossHeight);
+                if (glossPixels != null && glossPixels.Length > 0)
+                {
+                    glossScale = source.GetTextureScale("_MetallicGlossMap");
+                    glossOffset = source.GetTextureOffset("_MetallicGlossMap");
+                    glossWrapU = glossTexture.wrapModeU;
+                    glossWrapV = glossTexture.wrapModeV;
+                    glossFilter = glossTexture.filterMode;
+                }
+                else glossPixels = null;
+            }
+
+            int count = Mathf.Min(pixels.Length, width * height);
+            int changed = 0;
+            for (int i = 0; i < count; i++)
+            {
+                float metallicSample = 1f;
+                if (glossPixels != null)
+                {
+                    var uv = new Vector2((i % width + .5f) / width, (i / width + .5f) / height);
+                    uv = Vector2.Scale(uv, glossScale) + glossOffset;
+                    metallicSample = FastPixelUtility.SampleTextureLinear(glossPixels, glossWidth, glossHeight,
+                        glossWrapU, glossWrapV, glossFilter, uv.x, uv.y).r;
+                }
+                float factor = 1f - metallic * metallicSample;
+                Color working = FastPixelUtility.ToWorkingLinear(pixels[i]);
+                Color attenuated = new Color(working.r * factor, working.g * factor,
+                    working.b * factor, working.a);
+                Color32 result = FastPixelUtility.FromWorkingLinear(attenuated, pixels[i].a);
+                if (result.r == pixels[i].r && result.g == pixels[i].g && result.b == pixels[i].b)
+                    continue;
+                pixels[i] = result;
+                changed++;
+            }
+            return changed;
+        }
+
         // MToon has no view-space lilToon MatCap/reflection equivalent. Most materials should keep the
         // ordinary Main texture untouched; however, small ornaments are sometimes authored
         // as a black/textureless base whose entire visible red/metal color comes from MatCap.
@@ -696,7 +770,8 @@ namespace AvatarTransmute
         // converted to a stable representative color. Textured/non-black materials are never
         // changed, so hair gradients and clothing artwork remain byte-for-byte baker output.
         internal static int ApplyStaticSpecialColorFallback(Color32[] pixels, int mainWidth, int mainHeight,
-            Material source, int maxSize, AvatarReport report, bool includeMatcapFallback)
+            Material source, int maxSize, AvatarReport report, bool includeMatcapFallback,
+            Color32[] albedoPixels = null)
         {
             var selection = new SpecialColorFallbackSelection
             {
@@ -706,12 +781,12 @@ namespace AvatarTransmute
                 requireFullCoverage = false
             };
             return ApplySpecialColorFallback(pixels, mainWidth, mainHeight, source, maxSize,
-                report, selection).changedTotal;
+                report, selection, albedoPixels).changedTotal;
         }
 
         internal static SpecialColorFallbackResult ApplySpecialColorFallback(Color32[] pixels,
             int mainWidth, int mainHeight, Material source, int maxSize, AvatarReport report,
-            SpecialColorFallbackSelection selection)
+            SpecialColorFallbackSelection selection, Color32[] albedoPixels = null)
         {
             var result = new SpecialColorFallbackResult();
             if (pixels == null || pixels.Length == 0 || !source) return result;
@@ -724,10 +799,12 @@ namespace AvatarTransmute
                 $"fullCoverage={selection.requireFullCoverage}");
             if (selection.matcap1)
                 ApplyMatcapFallbackLayer(pixels, mainWidth, mainHeight, source, maxSize, report, "",
-                    selection.requireFullCoverage, out result.matcap1Changed, out result.matcap1Applied);
+                    selection.requireFullCoverage, albedoPixels,
+                    out result.matcap1Changed, out result.matcap1Applied);
             if (selection.matcap2)
                 ApplyMatcapFallbackLayer(pixels, mainWidth, mainHeight, source, maxSize, report, "2nd",
-                    selection.requireFullCoverage, out result.matcap2Changed, out result.matcap2Applied);
+                    selection.requireFullCoverage, albedoPixels,
+                    out result.matcap2Changed, out result.matcap2Applied);
             if (selection.reflection)
                 result.reflectionChanged = ApplyReflectionFallback(pixels, mainWidth, mainHeight,
                     source, maxSize, report);
@@ -755,7 +832,7 @@ namespace AvatarTransmute
 
         private static void ApplyMatcapFallbackLayer(Color32[] pixels, int mainWidth, int mainHeight,
             Material source, int maxSize, AvatarReport report, string suffix, bool requireFullCoverage,
-            out int changed, out bool applied)
+            Color32[] albedoPixels, out int changed, out bool applied)
         {
             changed = 0;
             applied = false;
@@ -819,7 +896,12 @@ namespace AvatarTransmute
                     : Color.white;
                 float maskPeak = Mathf.Max(coverage.r, Mathf.Max(coverage.g, coverage.b));
                 if (maskPeak <= 0.0001f) continue;
-                Color baseLinear = FastPixelUtility.ToWorkingLinear(pixels[i]);
+                // lilToon's _MatCapMainStrength multiplies by fd.albedo, which is saved
+                // before the Reflection metallic attenuation. When the output pixels are
+                // already attenuated, use the supplied pre-attenuation albedo reference.
+                Color32 albedoPixel = albedoPixels != null && i < albedoPixels.Length
+                    ? albedoPixels[i] : pixels[i];
+                Color baseLinear = FastPixelUtility.ToWorkingLinear(albedoPixel);
                 var albedoFactor = new Color(
                     Mathf.Lerp(1f, baseLinear.r, mainStrength),
                     Mathf.Lerp(1f, baseLinear.g, mainStrength),

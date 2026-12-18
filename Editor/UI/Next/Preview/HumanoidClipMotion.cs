@@ -325,6 +325,15 @@ namespace AvatarTransmute
                 // Read the current root transform so the preview keeps its framing and the
                 // shake/wind offsets; only the muscle pose is replaced by the clip.
                 poseHandler.GetHumanPose(ref humanPose);
+                // GetHumanPose/SetHumanPose do not round-trip the body position when the
+                // Animator root is not at the world origin, which accumulated a drift on every
+                // sample. Pin the body to the bind-time pose and let only muscles come from the
+                // clip; root motion is ignored and shake/wind move the root transform instead.
+                if (hasRestPose)
+                {
+                    humanPose.bodyPosition = restPose.bodyPosition;
+                    humanPose.bodyRotation = restPose.bodyRotation;
+                }
                 if (humanPose.muscles == null || humanPose.muscles.Length != HumanTrait.MuscleCount)
                     humanPose.muscles = new float[HumanTrait.MuscleCount];
                 if (hasRestPose && restPose.muscles != null &&

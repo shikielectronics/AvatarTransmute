@@ -11,6 +11,28 @@ namespace AvatarTransmute
 {
     internal static class NextReducePage
     {
+        internal const int TargetFallbackUpperBound = 1000000;
+
+        internal static int TargetUpperBound(long totalTriangles) =>
+            totalTriangles > 0
+                ? (int)Math.Min(int.MaxValue, totalTriangles)
+                : TargetFallbackUpperBound;
+
+        internal static int ClampTarget(int value, long totalTriangles) =>
+            Mathf.Clamp(value, 1, TargetUpperBound(totalTriangles));
+
+        internal static void ApplyTarget(OptimizationOptions options, int mode, int value, long totalTriangles)
+        {
+            if (options == null) return;
+            int target = ClampTarget(value, totalTriangles);
+            if (mode >= 2)
+            {
+                options.decimateTargetTriangles = target;
+                options.decimateAutoAdjust = true;
+            }
+            else options.targetTriangles = target;
+        }
+
         internal static void Build(VisualElement root, AvatarTransmuteSession session, bool advanced,
             Action changed, Action generate, Action useCopy, Action refresh, bool indexOnly = false)
         {
@@ -46,10 +68,16 @@ namespace AvatarTransmute
             void BuildSettings()
             {
                 var options = session.PageOptimization;
-                int mode = !options.reducePolygons ? 0 : options.appearanceAwareReduction ? 1 : 2;
-                int target = mode == 2
-                    ? Mathf.Clamp(options.decimateTargetTriangles, 1000, 100000)
-                    : Mathf.Clamp(options.targetTriangles, 1000, 100000);
+                bool decimate = options.reducePolygons && options.decimatePolygons;
+                bool performance = decimate && options.decimatePerformancePriority;
+                bool appearance = options.reducePolygons && options.appearanceAwareReduction && !options.decimatePolygons;
+                int mode = !options.reducePolygons ? 0 : appearance ? 1 : performance ? 3 : 2;
+                bool ratioMode = mode == 2 && !options.decimateAutoAdjust;
+                long totalTriangles = TotalTriangles(session);
+                int targetUpperBound = TargetUpperBound(totalTriangles);
+                int target = ClampTarget(mode >= 2
+                    ? options.decimateTargetTriangles
+                    : options.targetTriangles, totalTriangles);
 
                 var head = Box("at-next__conversion-head");
                 Heading(head, T("reduce"), T("desc_reduce"));
@@ -65,7 +93,10 @@ namespace AvatarTransmute
                 settings.Add(card);
 
                 var method = new ShikiSegmented(
-                    new[] { T("reduce_none"), T("reduce_appearance"), T("reduce_fast") }, mode)
+                    new[]
+                    {
+                        T("reduce_none"), T("reduce_appearance"), T("reduce_standard"), T("reduce_performance")
+                    }, mode)
                 { name = "next-reduce-method" };
                 method.AddToClassList("at-next__reduce-method");
                 method.style.flexGrow = 1;
@@ -76,41 +107,43 @@ namespace AvatarTransmute
                     {
                         o.reducePolygons = evt.newValue != 0;
                         o.appearanceAwareReduction = evt.newValue == 1;
-                        o.decimatePolygons = evt.newValue == 2;
-                        if (evt.newValue == 2) o.decimateAutoAdjust = true;
+                        o.decimatePolygons = evt.newValue >= 2;
+                        o.decimatePerformancePriority = evt.newValue == 3;
+                        if (evt.newValue >= 2) o.decimateAutoAdjust = true;
                     });
                     if (evt.newValue == 0) session.SetSceneDecimatePreview(false);
                     LocalRefresh();
                 });
                 card.Body.Add(Row("reduce_method", method, "reduce_method_desc"));
+                if (mode == 3)
+                    card.Body.Add(Text(T("reduce_performance_desc"), "at-next__conversion-note"));
 
                 var value = Text(target.ToString("N0"), "at-next__limit-value");
-                var slider = new ShikiSlider(1000, 100000, 1000, target) { name = "next-reduce-target" };
+                int sliderMaximum = Mathf.Max(2, targetUpperBound);
+                var slider = new ShikiSlider(1, sliderMaximum, 1f, target) { name = "next-reduce-target" };
                 slider.AddToClassList("at-next__limit-slider");
-                slider.NumberField.style.display = DisplayStyle.None;
+                slider.NumberField.name = "next-reduce-target-number";
                 var sliderControl = Box("at-next__limit");
                 sliderControl.Add(slider);
                 sliderControl.Add(value);
-                slider.SetEnabled(mode != 0);
-                sliderControl.SetEnabled(mode != 0);
-                sliderControl.EnableInClassList("at-next__limit--disabled", mode == 0);
-                string targetHint = mode == 0 ? T("reduce_target_disabled_hint") :
-                    T(mode == 2 ? "reduce_target_fast_desc" : "reduce_target_desc");
+                bool targetEnabled = mode != 0 && !ratioMode;
+                slider.SetEnabled(targetEnabled);
+                sliderControl.SetEnabled(targetEnabled);
+                sliderControl.EnableInClassList("at-next__limit--disabled", !targetEnabled);
+                string targetHint = mode == 0 ? T("reduce_target_disabled_hint")
+                    : mode == 1 ? T("reduce_target_desc")
+                    : mode == 3 ? T("reduce_target_performance_desc")
+                    : ratioMode ? T("reduce_ratio_mode_desc")
+                    : T("reduce_target_standard_desc");
                 slider.RangeControl.tooltip = targetHint;
                 sliderControl.tooltip = targetHint;
                 slider.RegisterValueChangedCallback(evt =>
                 {
-                    int next = Mathf.RoundToInt(evt.newValue);
+                    int next = Mathf.Clamp(Mathf.RoundToInt(evt.newValue), 1, targetUpperBound);
+                    if (!Mathf.Approximately(evt.newValue, next))
+                        slider.SetValueWithoutNotify(next);
                     value.text = next.ToString("N0");
-                    Edit(o =>
-                    {
-                        if (mode == 2)
-                        {
-                            o.decimateTargetTriangles = next;
-                            o.decimateAutoAdjust = true;
-                        }
-                        else o.targetTriangles = next;
-                    });
+                    Edit(o => ApplyTarget(o, mode, next, totalTriangles));
                 });
                 card.Body.Add(Row("reduce_target", sliderControl));
 
@@ -133,15 +166,17 @@ namespace AvatarTransmute
                     var stats = Box("at-next__stats");
                     stats.AddToClassList("at-next__stats--grid");
                     Stat(stats, "reduce_now", TotalTriangles(session).ToString("N0"));
-                    if (mode == 2 && session.EligibilityKey == null)
+                    if (mode >= 2 && session.EligibilityKey == null)
                     {
                         // Calculate is read-only; it only estimates the surviving triangles.
-                        var plan = DecimateTargetPlanner.Calculate(session.Avatar, options, options.decimateAutoAdjust);
+                        bool distribute = performance || options.decimateAutoAdjust;
+                        var plan = DecimateTargetPlanner.Calculate(session.Avatar, options, distribute);
                         Stat(stats, "reduce_estimated", plan.estimatedTriangles.ToString("N0"),
                             F("reduce_protected_note", plan.protectedIds.Count));
                     }
                     else if (mode == 1)
-                        Stat(stats, "reduce_estimated", Mathf.Clamp(options.targetTriangles, 1000, 100000).ToString("N0"),
+                        Stat(stats, "reduce_estimated",
+                            ClampTarget(options.targetTriangles, totalTriangles).ToString("N0"),
                             T("reduce_estimated_note"));
                     estimate.Body.Add(stats);
                     settings.Add(estimate);
@@ -181,6 +216,37 @@ namespace AvatarTransmute
                     Edit(o => o.decimationQualityMode = (DecimationQualityMode)evt.newValue));
                 quality.SetEnabled(mode != 0);
                 cleanup.Body.Add(Row("reduce_quality", quality, "reduce_quality_desc", advanced: true));
+
+                var ratioToggle = Toggle("next-reduce-ratio", ratioMode, on =>
+                {
+                    Edit(o => o.decimateAutoAdjust = !on);
+                    LocalRefresh();
+                });
+                ratioToggle.SetEnabled(mode == 2);
+                ratioToggle.tooltip = T("reduce_ratio_mode_desc");
+                cleanup.Body.Add(Row("reduce_ratio_mode", ratioToggle, "reduce_ratio_mode_desc", advanced: true));
+
+                int ratioPercent = Mathf.RoundToInt(Mathf.Clamp(options.decimateRatio, 0.05f, 1f) * 100f);
+                var ratioValue = Text(ratioPercent + "%", "at-next__limit-value");
+                var ratioSlider = new ShikiSlider(5, 100, 1, ratioPercent) { name = "next-reduce-ratio-value" };
+                ratioSlider.AddToClassList("at-next__limit-slider");
+                ratioSlider.NumberField.style.display = DisplayStyle.None;
+                var ratioControl = Box("at-next__limit");
+                ratioControl.Add(ratioSlider);
+                ratioControl.Add(ratioValue);
+                bool ratioEnabled = mode == 2 && ratioMode;
+                ratioSlider.SetEnabled(ratioEnabled);
+                ratioControl.SetEnabled(ratioEnabled);
+                ratioControl.EnableInClassList("at-next__limit--disabled", !ratioEnabled);
+                ratioControl.tooltip = T("reduce_ratio_mode_desc");
+                ratioSlider.RegisterValueChangedCallback(evt =>
+                {
+                    int next = Mathf.RoundToInt(evt.newValue);
+                    ratioValue.text = next + "%";
+                    Edit(o => o.decimateRatio = Mathf.Clamp(next / 100f, 0.05f, 1f));
+                });
+                cleanup.Body.Add(Row("reduce_ratio_value", ratioControl, advanced: true));
+
                 cleanup.Body.Add(Row("reduce_hidden_objects", Toggle("next-reduce-hidden", options.removeHiddenObjects,
                     on => Edit(o => o.removeHiddenObjects = on)), "reduce_hidden_objects_desc"));
                 cleanup.Body.Add(Row("reduce_compact", Toggle("next-reduce-compact", options.compactMeshes,

@@ -463,6 +463,118 @@ namespace AvatarTransmute
                     "クリップ「{0}」を検査できませんでした: {1}",
                     "Could not inspect clip \"{0}\": {1}",
                     "无法检查剪辑“{0}”：{1}", "無法檢查剪輯「{0}」：{1}", "클립 「{0}」을(를) 검사할 수 없습니다: {1}" } },
+                { "expression.faceemo.detected", new[] {
+                    "FaceEmo の FX を検出しました（モード {0} 件 / 表情 {1} 件 / 既定顔 {2} 件）。",
+                    "Detected a FaceEmo FX controller ({0} modes / {1} expressions / {2} default faces).",
+                    "检测到 FaceEmo FX 控制器（模式 {0} 个 / 表情 {1} 个 / 默认脸 {2} 个）。", "偵測到 FaceEmo FX 控制器（模式 {0} 個 / 表情 {1} 個 / 預設臉 {2} 個）。", "FaceEmo FX 컨트롤러를 찾았습니다 (모드 {0}개 / 표정 {1}개 / 기본 얼굴 {2}개)." } },
+                { "expression.faceemo.machinery_excluded", new[] {
+                    "FaceEmo の制御レイヤー {0} 件を VRM 表情から除外しました。",
+                    "Excluded {0} FaceEmo control layers from VRM expressions.",
+                    "已从 VRM 表情中排除 {0} 个 FaceEmo 控制层。", "已從 VRM 表情中排除 {0} 個 FaceEmo 控制層。", "FaceEmo 제어 레이어 {0}개를 VRM 표정에서 제외했습니다." } },
+                { "expression.faceemo.imported", new[] {
+                    "{0}: {1} シェイプをカスタム表情 {2} として出力します（{3}）。",
+                    "{0}: exporting {1} shapes as custom expression {2} ({3}).",
+                    "{0}：将 {1} 个形状作为自定义表情 {2} 导出（{3}）。", "{0}：將 {1} 個形狀作為自訂表情 {2} 匯出（{3}）。", "{0}: {1}개 형태를 사용자 지정 표정 {2}(으)로 내보냅니다 ({3})." } },
+                { "expression.faceemo.mapped", new[] {
+                    "{0}: VRM プリセット {1} に対応付けました（{2}）。",
+                    "{0}: mapped to VRM preset {1} ({2}).",
+                    "{0}：已映射到 VRM 预设 {1}（{2}）。", "{0}：已對應到 VRM 預設 {1}（{2}）。", "{0}: VRM 프리셋 {1}에 매핑했습니다 ({2})." } },
+                { "expression.faceemo.merged", new[] {
+                    "{0}: 同じ BlendShape 変化のため既存の割当と統合しました（{1}）。",
+                    "{0}: merged into the existing assignment because the BlendShape change is identical ({1}).",
+                    "{0}：由于 BlendShape 变化相同，已合并到现有分配（{1}）。", "{0}：由於 BlendShape 變化相同，已合併到現有分配（{1}）。", "{0}: BlendShape 변화가 같아 기존 할당으로 병합했습니다 ({1})." } },
+                { "expression.faceemo.merged_clips", new[] {
+                    "同じクリップを使う FaceEmo 表情状態 {0} 件を1件へまとめました。",
+                    "Merged {0} FaceEmo expression states that shared the same clip.",
+                    "已将 {0} 个使用同一剪辑的 FaceEmo 表情状态合并为一个。", "已將 {0} 個使用同一剪輯的 FaceEmo 表情狀態合併為一個。", "같은 클립을 사용하는 FaceEmo 표정 상태 {0}개를 하나로 병합했습니다." } },
+                { "expression.faceemo.skipped_states", new[] {
+                    "FaceEmo の表情として扱えない状態 {0} 件を除外しました。",
+                    "Excluded {0} states that are not FaceEmo expressions.",
+                    "已排除 {0} 个不能作为 FaceEmo 表情的状态。", "已排除 {0} 個不能作為 FaceEmo 表情的狀態。", "FaceEmo 표정으로 처리할 수 없는 상태 {0}개를 제외했습니다." } },
+                { "expression.faceemo.disabled", new[] {
+                    "{0}: ユーザーが無効にしたため出力しません（{1}）。",
+                    "{0}: not exported because the user disabled it ({1}).",
+                    "{0}：用户已禁用，因此不导出（{1}）。", "{0}：使用者已停用，因此不匯出（{1}）。", "{0}: 사용자가 비활성화하여 내보내지 않습니다 ({1})." } },
+                { "expression.faceemo.unselectable", new[] {
+                    "{0}: FaceEmo の選択パラメーターに接続されていないため表情として取り込めません。",
+                    "{0}: cannot be imported because it is not connected to a FaceEmo selection parameter.",
+                    "{0}：未连接到 FaceEmo 选择参数，无法作为表情导入。", "{0}：未連接到 FaceEmo 選擇參數，無法作為表情匯入。", "{0}: FaceEmo 선택 파라미터에 연결되어 있지 않아 표정으로 가져올 수 없습니다." } },
+                { "expression.faceemo.default_neutral", new[] {
+                    "既定顔 {0} を VRM の neutral 表情へ {1} シェイプで反映しました。",
+                    "The default face {0} was applied to the VRM neutral expression with {1} shapes.",
+                    "已将默认脸 {0} 通过 {1} 个形状反映到 VRM neutral 表情。", "已將預設臉 {0} 透過 {1} 個形狀反映到 VRM neutral 表情。", "기본 얼굴 {0}을(를) VRM neutral 표정에 {1}개 형태로 반영했습니다." } },
+                { "expression.faceemo.default_skipped", new[] {
+                    "既定顔 {0} を neutral 表情へ変換できませんでした: {1}",
+                    "Could not convert the default face {0} to the neutral expression: {1}",
+                    "无法将默认脸 {0} 转换为 neutral 表情：{1}", "無法將預設臉 {0} 轉換為 neutral 表情：{1}", "기본 얼굴 {0}을(를) neutral 표정으로 변환할 수 없습니다: {1}" } },
+                { "expression.faceemo.no_shapes", new[] {
+                    "有効な BlendShape 変化がありません",
+                    "there are no effective BlendShape changes",
+                    "没有有效的 BlendShape 变化", "沒有有效的 BlendShape 變化", "유효한 BlendShape 변화가 없습니다" } },
+                { "expression.faceemo.no_clip", new[] {
+                    "表情クリップがありません",
+                    "there is no expression clip",
+                    "没有表情剪辑", "沒有表情剪輯", "표정 클립이 없습니다" } },
+                { "expression.faceemo.skipped", new[] {
+                    "{0}: 表情として取り込めませんでした（{1}）。",
+                    "{0}: could not be imported as an expression ({1}).",
+                    "{0}：无法作为表情导入（{1}）。", "{0}：無法作為表情匯入（{1}）。", "{0}: 표정으로 가져올 수 없습니다 ({1})." } },
+                { "expression.faceemo.source_read", new[] {
+                    "FaceEmo のメニューデータから {0} モードの表情フラグを読み取りました。",
+                    "Read expression flags for {0} modes from the FaceEmo menu data.",
+                    "已从 FaceEmo 菜单数据读取 {0} 个模式的表情标志。", "已從 FaceEmo 選單資料讀取 {0} 個模式的表情旗標。", "FaceEmo 메뉴 데이터에서 {0}개 모드의 표정 플래그를 읽었습니다." } },
+                { "ui.next.exp_faceemo", new[] {
+                    "FaceEmo",
+                    "FaceEmo",
+                    "FaceEmo", "FaceEmo", "FaceEmo" } },
+                { "ui.next.exp_faceemo_group", new[] {
+                    "FaceEmo モード",
+                    "FaceEmo mode",
+                    "FaceEmo 模式", "FaceEmo 模式", "FaceEmo 모드" } },
+                { "finding.FACEEMO_DETECTED", new[] {
+                    "FaceEmo の FX を検出しました",
+                    "FaceEmo FX detected",
+                    "检测到 FaceEmo FX", "偵測到 FaceEmo FX", "FaceEmo FX 감지됨" } },
+                { "finding.FACEEMO_EXPRESSION_IMPORTED", new[] {
+                    "FaceEmo 表情をカスタム表情として追加しました",
+                    "FaceEmo expression added as a custom expression",
+                    "已将 FaceEmo 表情添加为自定义表情", "已將 FaceEmo 表情新增為自訂表情", "FaceEmo 표정을 사용자 지정 표정으로 추가했습니다" } },
+                { "finding.FACEEMO_EXPRESSION_MAPPED", new[] {
+                    "FaceEmo 表情を VRM プリセットへ対応付けました",
+                    "FaceEmo expression mapped to a VRM preset",
+                    "已将 FaceEmo 表情映射到 VRM 预设", "已將 FaceEmo 表情對應到 VRM 預設", "FaceEmo 표정을 VRM 프리셋에 매핑했습니다" } },
+                { "finding.FACEEMO_EXPRESSION_MERGED", new[] {
+                    "FaceEmo 表情を既存の割当へ統合しました",
+                    "FaceEmo expression merged into an existing assignment",
+                    "已将 FaceEmo 表情合并到现有分配", "已將 FaceEmo 表情合併到現有分配", "FaceEmo 표정을 기존 할당으로 병합했습니다" } },
+                { "finding.FACEEMO_EXPRESSION_DISABLED", new[] {
+                    "無効化された FaceEmo 表情です",
+                    "FaceEmo expression is disabled",
+                    "FaceEmo 表情已禁用", "FaceEmo 表情已停用", "FaceEmo 표정이 비활성화됨" } },
+                { "finding.FACEEMO_EXPRESSION_UNSELECTABLE", new[] {
+                    "FaceEmo の選択パラメーターに接続されていない表情状態",
+                    "FaceEmo expression state not connected to a selection parameter",
+                    "未连接到 FaceEmo 选择参数的表情状态", "未連接到 FaceEmo 選擇參數的表情狀態", "FaceEmo 선택 파라미터에 연결되지 않은 표정 상태" } },
+                { "finding.FACEEMO_EXPRESSION_SKIPPED", new[] {
+                    "FaceEmo 表情を変換できませんでした",
+                    "FaceEmo expression could not be converted",
+                    "FaceEmo 表情无法转换", "FaceEmo 表情無法轉換", "FaceEmo 표정을 변환할 수 없습니다" } },
+                { "finding.FACEEMO_MACHINERY_EXCLUDED", new[] {
+                    "FaceEmo の制御レイヤーを除外しました",
+                    "FaceEmo control layers were excluded",
+                    "已排除 FaceEmo 控制层", "已排除 FaceEmo 控制層", "FaceEmo 제어 레이어를 제외했습니다" } },
+                { "finding.FACEEMO_DEFAULT_FACE_NEUTRAL", new[] {
+                    "FaceEmo の既定顔を neutral 表情へ反映しました",
+                    "FaceEmo default face applied to neutral",
+                    "已将 FaceEmo 默认脸反映到 neutral", "已將 FaceEmo 預設臉反映到 neutral", "FaceEmo 기본 얼굴을 neutral에 반영했습니다" } },
+                { "finding.FACEEMO_DEFAULT_FACE_SKIPPED", new[] {
+                    "FaceEmo の既定顔を neutral 表情へ変換できませんでした",
+                    "FaceEmo default face could not be converted to neutral",
+                    "无法将 FaceEmo 默认脸转换为 neutral", "無法將 FaceEmo 預設臉轉換為 neutral", "FaceEmo 기본 얼굴을 neutral로 변환할 수 없습니다" } },
+                { "finding.FACEEMO_SOURCE_MENU_READ", new[] {
+                    "FaceEmo のメニューデータを読み取りました",
+                    "FaceEmo menu data was read",
+                    "已读取 FaceEmo 菜单数据", "已讀取 FaceEmo 選單資料", "FaceEmo 메뉴 데이터를 읽었습니다" } },
             });
     }
 }

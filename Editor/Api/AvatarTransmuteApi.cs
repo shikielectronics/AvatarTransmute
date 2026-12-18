@@ -14,7 +14,7 @@ namespace AvatarTransmute
     {
         public const string ApiVersion = "3.2";
         /// <summary>package.json の version と一致させる表示用バージョン。</summary>
-        public const string PackageVersion = "2.0.0-alpha.1";
+        public const string PackageVersion = "2.0.0-beta.1";
         internal sealed class PreparedNdmfInput : IDisposable
         {
             internal GameObject source, input, temporary;
@@ -1177,6 +1177,7 @@ namespace AvatarTransmute
             private VrmExportGlbRequest pendingGlb;
             private Task pendingWrite;
             private VrmExportWriteRequest pendingWriteRequest;
+            private Vrm.Vrm0Spec.PhysBoneLiveCaptureRequest pendingLiveCapture;
             private ExportResult result;
             private string stage = "export/prepare-ndmf";
             private float? progressFraction;
@@ -1277,6 +1278,14 @@ namespace AvatarTransmute
                                     (long)(System.Diagnostics.Stopwatch.Frequency * 0.008);
                     while (true)
                     {
+                        if (pendingLiveCapture != null)
+                        {
+                            // Ultra: wait for the Play Mode capture (it reverts the scene itself)
+                            if (progress.CancellationToken.IsCancellationRequested) pendingLiveCapture.Abort();
+                            if (!pendingLiveCapture.IsDone) return false;
+                            pendingLiveCapture = null;
+                            continue;
+                        }
                         if (!outputCommitted && progress.CancellationToken.IsCancellationRequested)
                             progress.CancellationToken.ThrowIfCancellationRequested();
                         if (pendingBuild != null)
@@ -1326,6 +1335,11 @@ namespace AvatarTransmute
                             pendingWrite = Task.Run(
                                 () => VrmExportFileWriter.WriteTemporary(writeRequest), token);
                             continue;
+                        }
+                        if (step?.Payload is Vrm.Vrm0Spec.PhysBoneLiveCaptureRequest liveCapture)
+                        {
+                            if (liveCapture.TryStart() && !liveCapture.IsDone) pendingLiveCapture = liveCapture;
+                            return false;
                         }
                         if (System.Diagnostics.Stopwatch.GetTimestamp() >= deadline) return false;
                     }

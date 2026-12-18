@@ -275,11 +275,15 @@ namespace AvatarTransmute
                     bool keepSource = !candidate;
                     if (!keepSource)
                     {
+                        var options = session.PageOptimization;
+                        bool performance = options.reducePolygons && options.decimatePolygons &&
+                                           options.decimatePerformancePriority;
                         if (!DecimateMeshReducer.Compatible(item.Source, candidate, out _))
                             keepSource = true;
-                        else if (session.PageOptimization.preserveBlendShapesDuringOptimization &&
+                        else if (options.preserveBlendShapesDuringOptimization &&
                                  item.Source.blendShapeCount > 0 &&
-                                 !BlendShapePreservation.Maintained(item.Source, candidate, item.Target, out _))
+                                 !BlendShapePreservation.Maintained(item.Source, candidate, item.Target,
+                                     out _, performance))
                             keepSource = true;
                     }
 

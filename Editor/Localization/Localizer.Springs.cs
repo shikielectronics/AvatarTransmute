@@ -12,6 +12,86 @@ namespace AvatarTransmute
                     "平面コライダーの代替球がUniVRMの版によってずれます",
                     "Plane collider fallback sphere differs between UniVRM versions",
                     "平面碰撞体的替代球会因 UniVRM 版本而偏移", "平面碰撞體的替代球會因 UniVRM 版本而偏移", "평면 콜라이더 대체 구가 UniVRM 버전에 따라 어긋납니다" } },
+                { "finding.VRM0_SPEC_CHAIN_FIT", new[] {
+                    "VRM 0.x揺れ物を同定",
+                    "VRM 0.x spring fitted",
+                    "已拟合 VRM 0.x 摇晃物", "已擬合 VRM 0.x 搖晃物", "VRM 0.x 흔들림을 식별" } },
+                { "finding.VRM0_SPEC_QA", new[] {
+                    "VRM 0.xで揺れを十分に再現できません",
+                    "VRM 0.x cannot fully reproduce this spring",
+                    "VRM 0.x 无法充分再现此摇晃", "VRM 0.x 無法充分重現此搖晃", "VRM 0.x에서 흔들림을 충분히 재현할 수 없습니다" } },
+                { "finding.VRM0_SPEC_SUMMARY", new[] {
+                    "VRM 0.x揺れ物変換の概要",
+                    "VRM 0.x spring conversion summary",
+                    "VRM 0.x 摇晃物转换概要", "VRM 0.x 搖晃物轉換概要", "VRM 0.x 흔들림 변환 요약" } },
+                { "finding.VRM1_SPEC_CHAIN_FIT", new[] {
+                    "VRM 1.0揺れ物をJointごとに同定",
+                    "VRM 1.0 spring fitted per joint",
+                    "已按关节拟合 VRM 1.0 摇晃物", "已按關節擬合 VRM 1.0 搖晃物", "VRM 1.0 흔들림을 조인트별로 식별" } },
+                { "finding.VRM1_SPEC_QA", new[] {
+                    "VRM 1.0で揺れを十分に再現できません",
+                    "VRM 1.0 cannot fully reproduce this spring",
+                    "VRM 1.0 无法充分再现此摇晃", "VRM 1.0 無法充分重現此搖晃", "VRM 1.0에서 흔들림을 충분히 재현할 수 없습니다" } },
+                { "finding.VRM1_SPEC_SUMMARY", new[] {
+                    "VRM 1.0揺れ物変換の概要",
+                    "VRM 1.0 spring conversion summary",
+                    "VRM 1.0 摇晃物转换概要", "VRM 1.0 搖晃物轉換概要", "VRM 1.0 흔들림 변환 요약" } },
+                { "finding.VRM1_SPEC_LOCOMOTION_GUARD", new[] {
+                    "歩行・ジャンプ時の揺れ物貫通・捲れを防ぐ補正を適用しました",
+                    "Applied a locomotion guard to prevent spring penetration and roll-up while walking and jumping",
+                    "已应用行走与跳跃时的摇晃物防穿透、防翻卷保护校正", "已套用行走與跳躍時的搖晃物防穿透、防翻捲保護校正", "걸음·점프 시 흔들림 관통과 말림을 막는 보정을 적용했습니다" } },
+                { "finding.VRM1_ULTRA_CAPTURED", new[] {
+                    "Ultraモードで実機PhysBoneを採取（VRM 1.0）",
+                    "Real PhysBone captured for Ultra mode (VRM 1.0)",
+                    "已在 Ultra 模式中采集真实 PhysBone（VRM 1.0）", "已在 Ultra 模式中採集真實 PhysBone（VRM 1.0）", "Ultra 모드에서 실제 PhysBone을 측정 (VRM 1.0)" } },
+                { "finding.VRM1_ULTRA_CAPTURE_FAILED", new[] {
+                    "Ultraモードの実機採取に失敗しました（VRM 1.0）",
+                    "Ultra mode capture failed (VRM 1.0)",
+                    "Ultra 模式的真实采集失败（VRM 1.0）", "Ultra 模式的真實採集失敗（VRM 1.0）", "Ultra 모드 실측에 실패했습니다 (VRM 1.0)" } },
+                { "finding.VRM1_ULTRA_SUMMARY", new[] {
+                    "Ultraモードの概要（VRM 1.0）",
+                    "Ultra mode summary (VRM 1.0)",
+                    "Ultra 模式概要（VRM 1.0）", "Ultra 模式概要（VRM 1.0）", "Ultra 모드 요약 (VRM 1.0)" } },
+                { "finding.VRM1_ULTRA_FALLBACK", new[] {
+                    "一部の揺れ物は実機採取なしで同定しました（VRM 1.0）",
+                    "Some springs were fitted without a real capture (VRM 1.0)",
+                    "部分摇晃物未经真实采集而拟合（VRM 1.0）", "部分搖晃物未經真實採集而擬合（VRM 1.0）", "일부 흔들림은 실측 없이 식별했습니다 (VRM 1.0)" } },
+                { "finding.VRM0_ULTRA_CAPTURED", new[] {
+                    "Ultraモードで実機PhysBoneを採取",
+                    "Real PhysBone captured for Ultra mode",
+                    "已在 Ultra 模式中采集真实 PhysBone", "已在 Ultra 模式中採集真實 PhysBone", "Ultra 모드에서 실제 PhysBone을 측정" } },
+                { "finding.VRM0_ULTRA_CAPTURE_FAILED", new[] {
+                    "Ultraモードの実機採取に失敗しました",
+                    "Ultra mode capture failed",
+                    "Ultra 模式的真实采集失败", "Ultra 模式的真實採集失敗", "Ultra 모드 실측에 실패했습니다" } },
+                { "finding.VRM0_ULTRA_SUMMARY", new[] {
+                    "Ultraモードの概要",
+                    "Ultra mode summary",
+                    "Ultra 模式概要", "Ultra 模式概要", "Ultra 모드 요약" } },
+                { "finding.VRM0_ULTRA_FALLBACK", new[] {
+                    "一部の揺れ物は実機採取なしで同定しました",
+                    "Some springs were fitted without a real capture",
+                    "部分摇晃物未经真实采集而拟合", "部分搖晃物未經真實採集而擬合", "일부 흔들림은 실측 없이 식별했습니다" } },
+                { "finding.VRM0_SPEC_VIRTUAL_LIMIT", new[] {
+                    "角度制限用の仮想コライダーを追加",
+                    "Virtual limit collider added",
+                    "已添加角度限制用虚拟碰撞体", "已新增角度限制用虛擬碰撞體", "각도 제한용 가상 콜라이더 추가" } },
+                { "finding.VRM0_LIMIT_CAGE", new[] {
+                    "角度制限を巨大球ケージで再現",
+                    "Angle limit reproduced with a giant-sphere cage",
+                    "已用巨型球笼再现角度限制", "已用巨型球籠重現角度限制", "거대 구 케이지로 각도 제한 재현" } },
+                { "finding.VRM0_LIMIT_CAGE_NOT_NEEDED", new[] {
+                    "角度制限ケージは不要でした",
+                    "No angle-limit cage was needed",
+                    "无需角度限制球笼", "無需角度限制球籠", "각도 제한 케이지가 필요하지 않았습니다" } },
+                { "finding.VRM0_LIMIT_CAGE_SUMMARY", new[] {
+                    "角度制限ケージの概要",
+                    "Angle-limit cage summary",
+                    "角度限制球笼概要", "角度限制球籠概要", "각도 제한 케이지 요약" } },
+                { "finding.VRM0_SPEC_COLLIDER_BUDGET", new[] {
+                    "コライダー球の数が多すぎます",
+                    "Too many collider spheres",
+                    "碰撞球数量过多", "碰撞球數量過多", "콜라이더 구가 너무 많습니다" } },
                 { "finding.SPRING_RESPONSE_FIT", new[] {
                     "揺れ物応答フィットの比較",
                     "Spring response-fit comparison",
