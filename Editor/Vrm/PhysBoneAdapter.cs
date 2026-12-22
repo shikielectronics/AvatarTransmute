@@ -43,6 +43,7 @@ namespace AvatarTransmute
             var used = new HashSet<Transform>();
             var fixedRoots = new List<Transform>();
             int unfixedChains = 0;
+            bool omittedNoTail = false;
             var sourceRest = new SpringRestPose(nodes);
             // Chain lengths below are measured in output node space, so the Hips->Head rule
             // length must use the same space. A scaled outer parent then scales both equally.
@@ -293,6 +294,7 @@ namespace AvatarTransmute
                     }
                     if (joints.Count < 2)
                     {
+                        omittedNoTail = true;
                         report.Add(Severity.Warning, "SPRING_NO_TAIL", component.name,
                                    "末端がない単独ボーンを省略しました。");
                         continue;
@@ -399,6 +401,10 @@ namespace AvatarTransmute
                         report.Add(Severity.Warning, "SPRING_FIXED_NESTED_VRM0", AvatarIds.Label(root.transform, fixedRoot),
                             "VRM 0.xは親Springの配下を再帰的に制御するため、この固定チェーンが親と同じ設定で揺れる場合があります。");
             }
+            if (omittedNoTail && HasAdoAppliedMarker(root))
+                report.Add(Severity.Warning, "SPRING_NO_TAIL_ADO_MARKER", root.name,
+                    "SHIKI.ADO.AdoAppliedMarker が付いたアバターで末端のない PhysBone を省略しました。" +
+                    "旧版の Avatar Dynamics Optimizer で末端骨が失われた可能性があります。最適化前のアバターから適用し直してください。");
             if (springs.Count == 0)
             {
                 if (options.vrmVersion == VrmSpecVersion.Vrm0 && phys.Count > 0 &&
@@ -434,6 +440,10 @@ namespace AvatarTransmute
                 version: options.vrmVersion, checkPlaneFallbacks: options.vrmVersion != VrmSpecVersion.Vrm1);
             return result;
         }
+
+        private static bool HasAdoAppliedMarker(GameObject root) =>
+            root && root.GetComponentsInChildren<Component>(true)
+                .Any(c => c && c.GetType().FullName == "SHIKI.ADO.AdoAppliedMarker");
 
         private static float HipsHeadDistance(GameObject root, Dictionary<Transform, int> ids,
             SpringRestPose pose)

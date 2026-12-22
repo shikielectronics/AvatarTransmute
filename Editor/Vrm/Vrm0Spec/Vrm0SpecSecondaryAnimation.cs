@@ -9,7 +9,7 @@ namespace AvatarTransmute.Vrm.Vrm0Spec
 {
     /// <summary>
     /// VRM 0.x secondaryAnimation builder for <see cref="Vrm0SpringConversionMode.Normal"/> and Ultra
-    /// (Plans/SPRING_VRM0_SPEC.md). Offsets are written in pre-normalisation glTF node-local space;
+    /// (Plans/SPRINGS.md). Offsets are written in pre-normalisation glTF node-local space;
     /// Vrm0BoneNormalizer bakes them afterwards, exactly as for the classic path.
     /// </summary>
     internal static class Vrm0SpecSecondaryAnimation
@@ -128,7 +128,8 @@ namespace AvatarTransmute.Vrm.Vrm0Spec
                 });
             }
             sourceCount = preGroups.Count;
-            Vrm0SpringTopologyConverter.Apply(preGroups, nodes, report, options.vrm0PreserveNestedRootMotion);
+            var topology = Vrm0SpringTopologyConverter.Apply(preGroups, nodes, report, options.vrm0PreserveNestedRootMotion);
+            if (options.importedSpringTracking != null) options.importedSpringTracking.vrm0Topology = topology;
 
             // 2. chain geometry and PhysBone source of every surviving chain
             var fits = new List<ChainFit>();

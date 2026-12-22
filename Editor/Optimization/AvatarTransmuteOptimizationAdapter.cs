@@ -7,6 +7,8 @@ namespace AvatarTransmute
 {
     internal static class AvatarTransmuteOptimizationAdapter
     {
+        private const string PhysicsScanSkippedCode = "PHYSICS_RETENTION_SCAN_SKIPPED";
+
         internal static OptimizationConfig ToCoreConfig(OptimizationOptions source)
         {
             if (source == null) throw new ArgumentNullException(nameof(source));
@@ -139,7 +141,13 @@ namespace AvatarTransmute
         {
             if (from?.findings == null || to == null) return;
             foreach (var f in from.findings)
-                if (f != null) to.Add((Severity)(int)f.severity, f.code, f.path, f.message);
+            {
+                if (f == null) continue;
+                if (f.code == PhysicsScanSkippedCode &&
+                    to.findings.Exists(existing => existing != null && existing.code == f.code))
+                    continue;
+                to.Add((Severity)(int)f.severity, f.code, f.path, f.message);
+            }
         }
 
         internal static AvatarReport ToAvatarReport(OptimizationReport coreReport)

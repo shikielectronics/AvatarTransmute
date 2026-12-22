@@ -1,6 +1,6 @@
 {
   "name": "com.zukki.avatartransmute",
-  "version": "2.0.0-beta.1",
+  "version": "2.0.0-beta.2",
   "displayName": "Avatar Transmute",
   "description": "Avatar analysis, copy-based optimization, VRM 1.0 / VRM 0.x export, and cluster-aware Avatar Transmute Editor APIs.",
   "unity": "2022.3",
@@ -15,8 +15,8 @@
   },
   "vpmDependencies": {
     "com.shiki.avatar-tools-framework": "^1.0.0-beta.1",
-    "com.shiki.avatar-dynamics-optimizer": "^1.0.0-beta.2"
+    "com.shiki.avatar-dynamics-optimizer": "^1.0.0-beta.3"
   },
   "license": "MIT",
-  "url": "https://github.com/shikielectronics/AvatarTransmute/releases/download/v2.0.0-beta.1/AvatarTransmute-2.0.0-beta.1.zip"
+  "url": "https://github.com/shikielectronics/AvatarTransmute/releases/download/v2.0.0-beta.2/AvatarTransmute-2.0.0-beta.2.zip"
 }

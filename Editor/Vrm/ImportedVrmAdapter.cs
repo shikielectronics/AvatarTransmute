@@ -13,6 +13,21 @@ namespace AvatarTransmute
     internal static class ImportedVrmAdapter
     {
         private const BindingFlags Members = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
+        internal static Action<JObject> TestAfterMergeHook;
+
+        internal sealed class ImportedSpringTracking
+        {
+            internal sealed class SpringRecord
+            {
+                internal string name;
+                internal List<int> nodeIds = new List<int>();
+            }
+            internal readonly List<SpringRecord> AddedSprings = new List<SpringRecord>();
+            internal int[] nodeMap;
+            internal JArray finalNodes;
+            internal AvatarReport report;
+            internal Vrm0SpringTopologyConverter.Result vrm0Topology;
+        }
         private static object Get(object target, string name)
         {
             if (target == null) return null;
@@ -324,6 +339,13 @@ namespace AvatarTransmute
                 PreserveVrm1Metadata(dest, meta1);
             }
         }
+        private static JArray EnsureArray(JObject parent, string name)
+        {
+            if (parent[name] is JArray existing) return existing;
+            var array = new JArray();
+            parent[name] = array;
+            return array;
+        }
         private static JArray Vec(Vector3 value) => VrmExporter.Vector(value);
         private static Vector3 Direction(object value, Vector3 fallback) => value is Vector3 v ? v : fallback;
         private static JObject Joint(Transform t, Dictionary<Transform, int> ids, float stiffness,
@@ -343,12 +365,16 @@ namespace AvatarTransmute
         internal static JObject MergeSprings(GameObject root, Dictionary<Transform, int> ids, JObject generated,
             VrmExportOptions options, AvatarReport report)
         {
+            if (options != null) options.importedSpringTracking = null;
             if (!options.preserveImportedVrmData || !options.convertPhysBones || !IsImported(root)) return generated;
-            var output = generated ?? new JObject { ["specVersion"] = "1.0", ["springs"] = new JArray() };
-            var springs = output["springs"] as JArray ?? new JArray(); output["springs"] = springs;
-            var colliders = output["colliders"] as JArray ?? new JArray(); output["colliders"] = colliders;
-            var groups = output["colliderGroups"] as JArray ?? new JArray(); output["colliderGroups"] = groups;
+            var tracking = new ImportedSpringTracking { report = report };
+            options.importedSpringTracking = tracking;
+            var output = generated ?? new JObject { ["specVersion"] = "1.0" };
+            var springs = EnsureArray(output, "springs");
+            var colliders = EnsureArray(output, "colliders");
+            var groups = EnsureArray(output, "colliderGroups");
             int start = springs.Count;
+            int planned = 0, excluded = 0, duplicateExclusions = 0, noTailExclusions = 0, added = 0;
             var source0 = root.GetComponentsInChildren<Component>(true)
                 .Where(c => c && c.GetType().FullName == "VRM.VRMSpringBone").ToArray();
             var source1 = Component(root, "UniVRM10.Vrm10Instance");
@@ -361,6 +387,9 @@ namespace AvatarTransmute
                 var importedJoints = new HashSet<int>();
                 foreach (var component in source0)
                 {
+                    var sourceRoots = Items(Get(component, "RootBones")).ToArray();
+                    // UniVRM 0.x adds an empty spring to VRMs without springs; treat it as no spring.
+                    if (sourceRoots.Length == 0) continue;
                     var references = new JArray();
                     foreach (var group in Items(Get(component, "ColliderGroups")))
                     {
@@ -385,20 +414,21 @@ namespace AvatarTransmute
                         }
                         references.Add(groupIndex);
                     }
-                    var sourceRoots = Items(Get(component, "RootBones")).ToArray();
-                    if (sourceRoots.Length == 0)
-                        throw new InvalidOperationException("元VRM 0.xのSpringにRootBonesがありません。");
                     foreach (var rootBone in sourceRoots)
                     {
                         if (!(rootBone is Transform t) || !t)
                             throw new InvalidOperationException("元VRM 0.xのSpring Root参照が失われました。");
                         if (!ids.TryGetValue(t, out int rootNode)) throw new InvalidOperationException("元VRMのSpring RootがHierarchy外です。");
+                        var chains = new List<List<Transform>>(); Chains(t, new List<Transform>(), chains);
+                        int candidateCount = options.vrmVersion == VrmSpecVersion.Vrm0 ? 1 : chains.Count;
+                        planned += candidateCount;
                         if (existingRoots.Contains(rootNode))
                         {
                             report.Add(Severity.Warning, "IMPORTED_SPRING_DUPLICATE", t.name, "VRC由来のSpringが同じRootにあるため、元VRMのSpringを重複追加しません。");
+                            excluded += candidateCount;
+                            duplicateExclusions += candidateCount;
                             continue;
                         }
-                        var chains = new List<List<Transform>>(); Chains(t, new List<Transform>(), chains);
                         if (options.vrmVersion == VrmSpecVersion.Vrm0 && chains.Count > 1)
                             report.Add(Severity.Info, "IMPORTED_VRM0_BRANCH", t.name,
                                 "VRM 0.xではRoot以下の枝を再帰的に駆動するため、共通Rootを1件として再構築します。");
@@ -413,13 +443,23 @@ namespace AvatarTransmute
                                 joints.Add(Joint(bone, ids, Number(Get(component, "m_stiffnessForce"), 1),
                                     Number(Get(component, "m_gravityPower")), Direction(Get(component, "m_gravityDir"), Vector3.down),
                                     Number(Get(component, "m_dragForce"), 0.4f), Number(Get(component, "m_hitRadius"), 0.02f)));
-                            if (joints.Count < 2) { report.Add(Severity.Warning, "IMPORTED_SPRING_NO_TAIL", t.name, "独立したJointが2個未満の枝はVRM Springとして再現できません。"); continue; }
+                            if (joints.Count < 2)
+                            {
+                                report.Add(Severity.Warning, "IMPORTED_SPRING_NO_TAIL", t.name, "独立したJointが2個未満の枝はVRM Springとして再現できません。");
+                                excluded++;
+                                noTailExclusions++;
+                                continue;
+                            }
                             if (options.vrmVersion == VrmSpecVersion.Vrm1)
                                 foreach (var bone in unique) importedJoints.Add(ids[bone]);
                             var spring = new JObject { ["name"] = Str(Get(component, "m_comment")),
                                 ["joints"] = joints, ["colliderGroups"] = (JArray)references.DeepClone() };
                             if (Get(component, "m_center") is Transform center && center && ids.TryGetValue(center, out int centerId)) spring["center"] = centerId;
                             springs.Add(spring);
+                            added++;
+                            var record = new ImportedSpringTracking.SpringRecord { name = Str(Get(component, "m_comment")) };
+                            foreach (var bone in unique) record.nodeIds.Add(ids[bone]);
+                            tracking.AddedSprings.Add(record);
                         }
                     }
                 }
@@ -430,17 +470,34 @@ namespace AvatarTransmute
                 var cache = new Dictionary<object, int>();
                 foreach (var springSource in Items(Get(springBone, "Springs")))
                 {
+                    var sourceJoints = Items(Get(springSource, "Joints")).ToList();
+                    if (sourceJoints.Count == 0) continue;
+                    planned++;
                     var joints = new JArray();
-                    foreach (var entry in Items(Get(springSource, "Joints")))
+                    foreach (var entry in sourceJoints)
                     {
                         if (!(entry is Component joint) || !joint) throw new InvalidOperationException("元VRM1のSpring Joint参照が失われました。");
                         joints.Add(Joint(joint.transform, ids, Number(Get(entry, "m_stiffnessForce"), 1),
                             Number(Get(entry, "m_gravityPower")), Direction(Get(entry, "m_gravityDir"), Vector3.down),
                             Number(Get(entry, "m_dragForce"), 0.4f), Number(Get(entry, "m_jointRadius"), 0.02f)));
                     }
-                    if (joints.Count < 2) throw new InvalidOperationException("元VRM1のSpringに有効なJointが2つ以上ありません。");
+                    if (joints.Count < 2)
+                    {
+                        report.Add(Severity.Warning, "IMPORTED_SPRING_NO_TAIL", Str(Get(springSource, "Name")),
+                            "独立したJointが2個未満の枝はVRM Springとして再現できません。");
+                        excluded++;
+                        noTailExclusions++;
+                        continue;
+                    }
                     int rootNode = (int)joints[0]["node"];
-                    if (existingRoots.Contains(rootNode)) continue;
+                    if (existingRoots.Contains(rootNode))
+                    {
+                        report.Add(Severity.Warning, "IMPORTED_SPRING_DUPLICATE", Str(Get(springSource, "Name")),
+                            "VRC由来のSpringが同じRootにあるため、元VRMのSpringを重複追加しません。");
+                        excluded++;
+                        duplicateExclusions++;
+                        continue;
+                    }
                     var refs = new JArray();
                     foreach (var group in Items(Get(springSource, "ColliderGroups")))
                     {
@@ -485,11 +542,203 @@ namespace AvatarTransmute
                     var spring = new JObject { ["name"] = Str(Get(springSource, "Name")), ["joints"] = joints, ["colliderGroups"] = refs };
                     if (Get(springSource, "Center") is Transform center && center && ids.TryGetValue(center, out int centerId)) spring["center"] = centerId;
                     springs.Add(spring);
+                    added++;
+                    var record = new ImportedSpringTracking.SpringRecord { name = Str(Get(springSource, "Name")) };
+                    foreach (JObject joint in joints.OfType<JObject>())
+                        record.nodeIds.Add((int)joint["node"]);
+                    tracking.AddedSprings.Add(record);
                 }
             }
+            TestAfterMergeHook?.Invoke(output);
+            var outputSprings = output["springs"] as JArray ?? new JArray();
+            var outputColliders = output["colliders"] as JArray ?? new JArray();
+            var outputGroups = output["colliderGroups"] as JArray ?? new JArray();
+            int actualAdded = Math.Max(0, outputSprings.Count - start);
+            if (actualAdded != added || added != planned - excluded)
+            {
+                report.Add(Severity.Warning, "IMPORTED_SPRING_COUNT_MISMATCH", root.name,
+                    $"取り込みSpringの件数が一致しません（予定 {planned}件、意図的な除外 {excluded}件（重複 {duplicateExclusions}件・末端なし {noTailExclusions}件）、追加 {added}件、最終出力 {actualAdded}件）。");
+            }
             report.Add(Severity.Info, "IMPORTED_SPRING_COUNT", root.name,
-                $"UniVRM PrefabからSpring {springs.Count - start}件、Collider {colliders.Count}件、Group {groups.Count}件を出力します。");
-            return springs.Count > 0 ? output : generated;
+                $"取り込みSpring: 予定 {planned}件 / 意図的な除外 {excluded}件（重複 {duplicateExclusions}件・末端なし {noTailExclusions}件）/ 追加 {added}件。最終出力に追加したSpring {actualAdded}件、Collider {outputColliders.Count}件、Group {outputGroups.Count}件を出力します。");
+            return outputSprings.Count > 0 ? output : generated;
+        }
+
+        internal static bool HasImportedSprings(GameObject root)
+        {
+            if (!root || !IsImported(root)) return false;
+            foreach (var component in root.GetComponentsInChildren<Component>(true))
+            {
+                if (!component || component.GetType().FullName != "VRM.VRMSpringBone") continue;
+                if (Items(Get(component, "RootBones")).Any()) return true;
+            }
+            var source1 = Component(root, "UniVRM10.Vrm10Instance");
+            if (!source1) return false;
+            var springBone = Get(source1, "SpringBone");
+            if (springBone == null) return false;
+            foreach (var spring in Items(Get(springBone, "Springs")))
+                if (Items(Get(spring, "Joints")).Count() >= 2) return true;
+            return false;
+        }
+
+        private static bool HasExportableImportedChain(GameObject root)
+        {
+            foreach (var component in root.GetComponentsInChildren<Component>(true))
+            {
+                if (!component || component.GetType().FullName != "VRM.VRMSpringBone") continue;
+                foreach (var value in Items(Get(component, "RootBones")))
+                    if (value is Transform rootBone && rootBone && rootBone.childCount > 0) return true;
+            }
+            var source1 = Component(root, "UniVRM10.Vrm10Instance");
+            if (!source1) return false;
+            var springBone = Get(source1, "SpringBone");
+            if (springBone == null) return false;
+            foreach (var spring in Items(Get(springBone, "Springs")))
+                if (Items(Get(spring, "Joints")).Count(j => j is Component c && c) >= 2) return true;
+            return false;
+        }
+
+        internal static void EnsureImportedSpringsExported(GameObject root, JObject json,
+            VrmSpecVersion version, VrmExportOptions options)
+        {
+            if (options == null || !options.preserveImportedVrmData || !options.convertPhysBones) return;
+            if (!HasImportedSprings(root)) return;
+            JArray final = version == VrmSpecVersion.Vrm0
+                ? json?["extensions"]?["VRM"]?["secondaryAnimation"]?["boneGroups"] as JArray
+                : json?["extensions"]?["VRMC_springBone"]?["springs"] as JArray;
+            if (final != null && final.Count > 0)
+            {
+                VerifyImportedSpringTracking(root, json, version, options);
+                return;
+            }
+            // Single-bone springs only produce IMPORTED_SPRING_NO_TAIL warnings and stay exportable.
+            if (!HasExportableImportedChain(root)) return;
+            throw new InvalidOperationException(
+                "UniVRM Prefabから取り込んだSpringBoneを出力できませんでした（最終Springが0件）。" +
+                "揺れ物なしのVRMを誤って出力しないため停止しました。IMPORTED_SPRING_COUNT等のレポートを確認してください。");
+        }
+
+        private static void VerifyImportedSpringTracking(GameObject root, JObject json,
+            VrmSpecVersion version, VrmExportOptions options)
+        {
+            var tracking = options.importedSpringTracking;
+            if (tracking == null || tracking.AddedSprings.Count == 0) return;
+            var report = tracking.report;
+            if (report == null) return;
+
+            var finalNodes = tracking.finalNodes ?? json?["nodes"] as JArray;
+            var children = BuildChildren(finalNodes);
+            var driven = new HashSet<int>();
+            if (version == VrmSpecVersion.Vrm1)
+            {
+                var springs = json?["extensions"]?["VRMC_springBone"]?["springs"] as JArray ?? new JArray();
+                foreach (JObject spring in springs.OfType<JObject>())
+                {
+                    if (!(spring["joints"] is JArray joints)) continue;
+                    foreach (JObject joint in joints.OfType<JObject>())
+                        if (joint["node"] != null && joint["node"].Type == JTokenType.Integer)
+                            driven.Add((int)joint["node"]);
+                }
+            }
+            else
+            {
+                var boneGroups = json?["extensions"]?["VRM"]?["secondaryAnimation"]?["boneGroups"] as JArray
+                                 ?? new JArray();
+                foreach (JObject group in boneGroups.OfType<JObject>())
+                {
+                    if (!(group["bones"] is JArray bones)) continue;
+                    foreach (var bone in bones)
+                        if (bone.Type == JTokenType.Integer)
+                            AddSubtree((int)bone, children, driven);
+                }
+            }
+
+            var topology = version == VrmSpecVersion.Vrm0 ? tracking.vrm0Topology : null;
+            int missing = 0;
+            int recorded = 0;
+            var affected = new List<string>();
+            foreach (var record in tracking.AddedSprings)
+            {
+                var finalIds = new List<int>(record.nodeIds.Count);
+                foreach (int originalId in record.nodeIds)
+                {
+                    recorded++;
+                    int finalId = originalId;
+                    if (tracking.nodeMap != null)
+                        finalId = originalId >= 0 && originalId < tracking.nodeMap.Length
+                            ? tracking.nodeMap[originalId] : -1;
+                    finalIds.Add(finalId);
+                }
+                if (topology != null && MatchesJoints(topology.skippedSprings, finalIds))
+                    continue;
+                var shifted = topology != null ? FindShifted(topology.shiftedSprings, finalIds) : null;
+                var missingNodes = new List<int>();
+                foreach (int finalId in finalIds)
+                {
+                    if (finalId >= 0 && driven.Contains(finalId)) continue;
+                    if (shifted != null && finalId >= 0 && Array.IndexOf(shifted.droppedJoints, finalId) >= 0)
+                        continue;
+                    missingNodes.Add(finalId);
+                }
+                if (missingNodes.Count == 0) continue;
+                missing += missingNodes.Count;
+                if (!string.IsNullOrEmpty(record.name)) affected.Add(record.name);
+            }
+            if (missing == 0) return;
+            report.Add(Severity.Warning, "IMPORTED_SPRING_COUNT_MISMATCH", root ? root.name : "",
+                $"最終出力で取り込みSpringの駆動nodeが失われました（記録Spring {tracking.AddedSprings.Count}件、" +
+                $"記録node {recorded}件、消失 {missing}件、該当: {string.Join(", ", affected.Distinct().Take(5))}）。");
+        }
+
+        private static bool MatchesJoints(List<Vrm0SpringTopologyConverter.SkippedSpring> skipped, List<int> finalIds)
+        {
+            foreach (var item in skipped)
+                if (item != null && SameJoints(item.joints, finalIds)) return true;
+            return false;
+        }
+
+        private static Vrm0SpringTopologyConverter.ShiftedSpring FindShifted(
+            List<Vrm0SpringTopologyConverter.ShiftedSpring> shifted, List<int> finalIds)
+        {
+            foreach (var item in shifted)
+                if (item != null && SameJoints(item.joints, finalIds)) return item;
+            return null;
+        }
+
+        private static bool SameJoints(int[] joints, List<int> finalIds)
+        {
+            if (joints == null || finalIds == null || joints.Length != finalIds.Count) return false;
+            for (int i = 0; i < joints.Length; i++)
+                if (joints[i] != finalIds[i]) return false;
+            return true;
+        }
+
+        private static Dictionary<int, List<int>> BuildChildren(JArray nodes)
+        {
+            var children = new Dictionary<int, List<int>>();
+            if (nodes == null) return children;
+            for (int i = 0; i < nodes.Count; i++)
+            {
+                if (!(nodes[i] is JObject node) || !(node["children"] is JArray list)) continue;
+                var values = new List<int>();
+                foreach (var child in list)
+                    if (child.Type == JTokenType.Integer) values.Add((int)child);
+                if (values.Count > 0) children[i] = values;
+            }
+            return children;
+        }
+
+        private static void AddSubtree(int root, Dictionary<int, List<int>> children, HashSet<int> driven)
+        {
+            var stack = new Stack<int>();
+            stack.Push(root);
+            while (stack.Count > 0)
+            {
+                int node = stack.Pop();
+                if (!driven.Add(node)) continue;
+                if (children.TryGetValue(node, out var list))
+                    foreach (int child in list) stack.Push(child);
+            }
         }
     }
 }

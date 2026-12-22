@@ -3,7 +3,7 @@
 Unity 上でアバターの診断・軽量化・VRM 0.x / 1.0 変換を行う Editor 拡張です。SHIKI™ Avatar Tools の一部として配布しています。元のアバターは変更せず、コピーを作って調整・出力します。他の Editor 拡張からは公開 API で呼び出せます。
 An Editor extension for Unity that diagnoses, optimizes and converts avatars to VRM 0.x / 1.0, part of SHIKI™ Avatar Tools. (English summary below.)
 
-> **プレリリース（2.0.0-beta.1）です。** 使う前にプロジェクトをバックアップしてください。変換後の衣装の追従・表情・透明部分・揺れ物とコライダーは、出力先の環境で確認してください。
+> **プレリリース（2.0.0-beta.2）です。** 使う前にプロジェクトをバックアップしてください。変換後の衣装の追従・表情・透明部分・揺れ物とコライダーは、出力先の環境で確認してください。
 
 ## 主な機能
 
@@ -32,7 +32,7 @@ An Editor extension for Unity that diagnoses, optimizes and converts avatars to 
 - Unity 2022.3（検証環境 2022.3.22f1）
 - 依存パッケージ
   - `com.shiki.avatar-tools-framework`（SHIKI Avatar Tools Framework）`^1.0.0-beta.1`
-  - `com.shiki.avatar-dynamics-optimizer`（Avatar Dynamics Optimizer。最適化エンジンを同梱）`^1.0.0-beta.2`
+  - `com.shiki.avatar-dynamics-optimizer`（Avatar Dynamics Optimizer。最適化エンジンを同梱）`^1.0.0-beta.3`
   - `com.unity.burst` 1.8.21、`com.unity.collections` 2.5.7、`com.unity.mathematics` 1.3.2
 - 任意
   - UniVRM（VRM 1.0 Prefab の生成とプレビュー）
@@ -77,7 +77,7 @@ VCC（VRChat Creator Companion）で、SHIKI の VPM リポジトリ `https://sh
 - lilToon-to-MToon material conversion
 - an Editor API for other tools
 
-- **Status:** pre-release (2.0.0-beta.1). Back up your project and check the output in your target environment.
+- **Status:** pre-release (2.0.0-beta.2). Back up your project and check the output in your target environment.
 - **Requirements:**
   - Unity 2022.3
   - SHIKI Avatar Tools Framework and Avatar Dynamics Optimizer, installed automatically by VCC
@@ -87,7 +87,7 @@ VCC（VRChat Creator Companion）で、SHIKI の VPM リポジトリ `https://sh
 
 ## API リファレンス
 
-対象バージョンは `2.0.0-beta.1` です。API バージョンは `3.2` です。
+対象バージョンは `2.0.0-beta.2` です。API バージョンは `3.2` です。
 
 ### 呼び出し条件
 

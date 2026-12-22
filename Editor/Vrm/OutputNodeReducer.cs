@@ -7,10 +7,14 @@ namespace AvatarTransmute
 {
     internal static class OutputNodeReducer
     {
-        internal static void Apply(GlbBuilder glb, AvatarReport report)
+        internal static void Apply(GlbBuilder glb, AvatarReport report) => Apply(glb, report, out _);
+
+        internal static void Apply(GlbBuilder glb, AvatarReport report, out int[] oldToNew)
         {
             var nodes = glb.Nodes;
             int before = nodes.Count;
+            oldToNew = new int[before];
+            for (int i = 0; i < before; i++) oldToNew[i] = i;
             // Unknown node extensions may hold indices or depend on hierarchy semantics.
             if (nodes.Any(n => n["extensions"] != null) ||
                 (glb.Json["extensions"] as JObject)?.Properties().Any(p => p.Name != "VRMC_vrm" && p.Name != "VRMC_springBone") == true)
@@ -66,6 +70,8 @@ namespace AvatarTransmute
             int helpers = keep.RemoveWhere(i => !essential.Contains(i) && Identity((JObject)nodes[i]));
             var ids = keep.OrderBy(i => i).ToArray();
             var map = ids.Select((id, index) => new { id, index }).ToDictionary(x => x.id, x => x.index);
+            for (int i = 0; i < before; i++)
+                oldToNew[i] = map.TryGetValue(i, out int newIndex) ? newIndex : -1;
             var newNodes = ids.Select(i => (JObject)nodes[i].DeepClone()).ToArray();
             foreach (var n in newNodes) n.Remove("children");
             foreach (int id in ids)

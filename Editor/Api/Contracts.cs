@@ -257,7 +257,6 @@ namespace AvatarTransmute
     }
     // 0を安定優先にし、旧設定にフィールドがなくても安全側へ移行する。
     public enum SpringConversionMode { Stable = 0 }
-    public enum SpringResponseFitMode { Legacy = 0, Compare = 1, Experimental = 2 }
     public enum Vrm0SpringMergeMode { Off = 0, Conservative = 1, Balanced = 2, Aggressive = 3 }
     // VRM 0.x SpringBone変換方式。Normal = PhysBone→VRM0仕様書方式（参照ソルバーとの軌道一致で係数を同定）。
     // Ultra = Normal の参照軌道を、書き出し中にPlayモードで実機PhysBoneから採取する（UI書き出しのみ。採取不可時はNormalの参照ソルバー）。
@@ -304,6 +303,7 @@ namespace AvatarTransmute
     {
         public const int MaxOutputMegabytesGeneral = 500;
         public const int CurrentSpringConversionSchemaVersion = 1;
+        [NonSerialized] internal ImportedVrmAdapter.ImportedSpringTracking importedSpringTracking;
         [HideInInspector] public int springConversionSchemaVersion = CurrentSpringConversionSchemaVersion;
         public bool ndmfPcPlatform = true;
         [SerializeField] private int optimizationMethodSchemaVersion = AvatarOptimizationMethodMigration.CurrentVersion;
@@ -379,14 +379,12 @@ namespace AvatarTransmute
         public bool preserveImportedVrmData = true;
         [HideInInspector] public SpringConversionMode springConversionMode;
         public bool springCenterAtAvatarRoot = false;
-        public SpringResponseFitMode springResponseFitMode = SpringResponseFitMode.Legacy;
-        public string springResponseTablePath = string.Empty;
         // VRM 0.x専用。複数RootBonesを1つのVRMSpringBoneへ束ね、SpringBoneコンポーネント数を減らす。
         public Vrm0SpringMergeMode vrm0SpringMergeMode = Vrm0SpringMergeMode.Balanced;
         [Range(2, 128)] public int vrm0SpringMergeMaxRootsPerGroup = 32;
-        // VRM 0.x専用。設計は Plans/SPRING_VRM0_SPEC.md。Ultra は揺れ物をより正確に変換する（書き出し中に Play モードへ入る）。
+        // VRM 0.x専用。設計は Plans/SPRINGS.md。Ultra は揺れ物をより正確に変換する（書き出し中に Play モードへ入る）。
         public Vrm0SpringConversionMode vrm0SpringConversionMode = Vrm0SpringConversionMode.Normal;
-        // VRM 1.0専用。Normal / Ultra は Plans/SPRING_VRM0_SPEC.md の VRM 1.0 節（評価中、既定は Classic）。
+        // VRM 1.0専用。Normal / Ultra は Plans/SPRINGS.md の VRM 1.0 節（既定は Normal）。
         public Vrm1SpringConversionMode vrm1SpringConversionMode = Vrm1SpringConversionMode.Normal;
         // Normal/Ultra: lets World-Immobile chains use the avatar root as center (no swing on locomotion,
         // but also none when the avatar turns in place). Off by default (theory v4 3.2).
@@ -484,9 +482,6 @@ namespace AvatarTransmute
             }
             if (!Enum.IsDefined(typeof(AvatarOptimizationMethod), optimizationMethod))
                 optimizationMethod = AvatarOptimizationMethod.Legacy;
-            if (!Enum.IsDefined(typeof(SpringResponseFitMode), springResponseFitMode))
-                springResponseFitMode = SpringResponseFitMode.Legacy;
-            if (springResponseTablePath == null) springResponseTablePath = string.Empty;
         }
     }
     public sealed class OptimizationResult

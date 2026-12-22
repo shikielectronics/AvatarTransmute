@@ -16,8 +16,8 @@ namespace AvatarTransmute
         // Evidence for the normal-lighting condition:
         // - Editor/Verification/RegressionPreview.cs defines DefaultKeyIntensity = 0.9,
         //   DefaultAmbient = (0.45, 0.45, 0.45) and DefaultKeyRotation = Euler(35, -150, 0).
-        // - Verification/AvatarTransmute-GeneralLighting/run-lighting-*.ps1 uses the defaults
-        //   above for the normal condition and only adds -atLight for the other conditions:
+        // - The lighting measurement uses the defaults above for the normal condition and only
+        //   adds -atLight for the other conditions:
         //   bright = 1.4, 0.74 and dark = 0.35, 0.18.
         // The measurement has no fill light; the second PreviewRenderUtility light is therefore
         // defined but left at zero so the preview matches the measured appearance.

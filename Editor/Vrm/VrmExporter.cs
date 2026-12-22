@@ -42,7 +42,6 @@ namespace AvatarTransmute
     {
         internal GlbBuildSnapshot Snapshot;
         internal GlbBuildResult Result;
-        internal string SpringFitReportJson;
         internal byte[] Bytes => Result?.Bytes;
     }
 
@@ -55,9 +54,6 @@ namespace AvatarTransmute
         internal CancellationToken CancellationToken;
         internal string OutputTempPath;
         internal string ReportTempPath;
-        internal string SpringFitPath;
-        internal string SpringFitTempPath;
-        internal byte[] SpringFitBytes;
         internal bool Committed;
     }
 
@@ -83,14 +79,6 @@ namespace AvatarTransmute
 
         internal static void WriteTemporary(VrmExportWriteRequest request)
         {
-            if (request.SpringFitBytes != null)
-            {
-                if (!PhysBoneResponseOutputPaths.TryNormalize(request.SpringFitPath,
-                        out string normalizedPath, out string reason))
-                    throw new IOException("Spring response fit report was rejected: " + reason);
-                request.SpringFitPath = normalizedPath;
-                request.SpringFitTempPath = TempPath(request.SpringFitPath);
-            }
             request.OutputTempPath = TempPath(request.AbsolutePath);
             request.ReportTempPath = TempPath(request.ReportPath);
             try
@@ -102,20 +90,14 @@ namespace AvatarTransmute
                 using (var file = new FileStream(request.ReportTempPath, FileMode.CreateNew,
                            FileAccess.Write, FileShare.None))
                     file.Write(request.ReportBytes, 0, request.ReportBytes.Length);
-                if (request.SpringFitBytes != null)
-                    using (var file = new FileStream(request.SpringFitTempPath, FileMode.CreateNew,
-                               FileAccess.Write, FileShare.None))
-                        file.Write(request.SpringFitBytes, 0, request.SpringFitBytes.Length);
                 request.CancellationToken.ThrowIfCancellationRequested();
             }
             catch
             {
                 DeleteQuietly(request.OutputTempPath);
                 DeleteQuietly(request.ReportTempPath);
-                DeleteQuietly(request.SpringFitTempPath);
                 request.OutputTempPath = null;
                 request.ReportTempPath = null;
-                request.SpringFitTempPath = null;
                 throw;
             }
         }
@@ -124,7 +106,6 @@ namespace AvatarTransmute
         {
             bool outputMoved = false;
             bool reportMoved = false;
-            bool springFitMoved = false;
             try
             {
                 request.CancellationToken.ThrowIfCancellationRequested();
@@ -132,8 +113,6 @@ namespace AvatarTransmute
                     throw new IOException("既存ファイルを上書きしません。新しい名前を指定してください。");
                 if (File.Exists(request.ReportPath))
                     throw new IOException("既存レポートを上書きしません: " + request.ReportPath);
-                if (request.SpringFitBytes != null && File.Exists(request.SpringFitPath))
-                    throw new IOException("既存Spring応答フィットレポートを上書きしません: " + request.SpringFitPath);
                 File.Move(request.OutputTempPath, request.AbsolutePath);
                 outputMoved = true;
                 request.OutputTempPath = null;
@@ -141,25 +120,16 @@ namespace AvatarTransmute
                 File.Move(request.ReportTempPath, request.ReportPath);
                 reportMoved = true;
                 request.ReportTempPath = null;
-                if (request.SpringFitBytes != null)
-                {
-                    File.Move(request.SpringFitTempPath, request.SpringFitPath);
-                    springFitMoved = true;
-                    request.SpringFitTempPath = null;
-                }
                 request.Committed = true;
             }
             catch
             {
                 DeleteQuietly(request.OutputTempPath);
                 DeleteQuietly(request.ReportTempPath);
-                DeleteQuietly(request.SpringFitTempPath);
                 if (outputMoved) DeleteQuietly(request.AbsolutePath);
                 if (reportMoved) DeleteQuietly(request.ReportPath);
-                if (springFitMoved) DeleteQuietly(request.SpringFitPath);
                 request.OutputTempPath = null;
                 request.ReportTempPath = null;
-                request.SpringFitTempPath = null;
                 throw;
             }
         }
@@ -169,10 +139,8 @@ namespace AvatarTransmute
             if (request == null) return;
             DeleteQuietly(request.OutputTempPath);
             DeleteQuietly(request.ReportTempPath);
-            DeleteQuietly(request.SpringFitTempPath);
             request.OutputTempPath = null;
             request.ReportTempPath = null;
-            request.SpringFitTempPath = null;
         }
 
         private static string TempPath(string path) =>
@@ -367,9 +335,6 @@ namespace AvatarTransmute
                       "画像サイズは32–8192を指定してください。");
             if (options.vrmVersion == VrmSpecVersion.Vrm0)
             {
-                if (options.springResponseFitMode != SpringResponseFitMode.Legacy)
-                    r.Add(Severity.Info, "SPRING_RESPONSE_FIT_VRM0_UNSUPPORTED", "",
-                        Localizer.Get("message.SPRING_RESPONSE_FIT_VRM0_UNSUPPORTED"));
                 r.Add(Severity.Info, "VRM0_TPOSE_NOTE", "", "VRM 0.x規約ではT-Pose・-Z前方が前提です。出力側で前方は変換しますが、基準姿勢はT-Poseで確認してください。");
                 if (options.atlasMaterials)
                     r.Add(Severity.Info, "VRM0_ATLAS_ENABLED", "",
@@ -827,32 +792,12 @@ namespace AvatarTransmute
                     throw new IOException(
                         "既存ファイルを上書きしません。新しい名前を指定してください。");
             }
-            string springFitPath = null;
-            if (writeOutputFiles &&
-                workingOptions.vrmVersion == VrmSpecVersion.Vrm1 &&
-                workingOptions.springResponseFitMode != SpringResponseFitMode.Legacy)
-            {
-                string requestedSpringFitPath = Path.ChangeExtension(absolutePath, ".spring-fit.json");
-                if (!PhysBoneResponseOutputPaths.TryNormalize(requestedSpringFitPath,
-                        out springFitPath, out _))
-                {
-                    workingOptions.springResponseFitMode = SpringResponseFitMode.Legacy;
-                    springFitPath = null;
-                    report.Add(Severity.Info, "SPRING_RESPONSE_FIT_SIDECAR_REJECTED", "",
-                        Localizer.Get("message.SPRING_RESPONSE_FIT_SIDECAR_REJECTED"));
-                }
-                else if (File.Exists(springFitPath))
-                {
-                    throw new IOException("既存Spring応答フィットレポートを上書きしません: " + springFitPath);
-                }
-            }
             long maxBytes = (long)options.maxOutputMegabytes * 1000000;
             if (options.maxTextureSize < 32 || maxBytes <= 0)
                 throw new ArgumentOutOfRangeException();
             state.BuildStarted = true;
             int usedSize = options.maxTextureSize;
             byte[] bytes = null;
-            string springFitReportJson = null;
             AvatarReport finalBuild = null;
             while (true)
             {
@@ -869,7 +814,6 @@ namespace AvatarTransmute
                 }
                 finally { build.Dispose(); }
                 bytes = request.Bytes;
-                springFitReportJson = request.SpringFitReportJson;
                 if (bytes == null)
                     throw new InvalidDataException("GLBバッファを生成できませんでした。");
                 if (bytes.LongLength <= maxBytes) break;
@@ -906,10 +850,6 @@ namespace AvatarTransmute
             {
                 AbsolutePath = absolutePath,
                 ReportPath = reportPath,
-                SpringFitPath = springFitPath,
-                SpringFitBytes = string.IsNullOrEmpty(springFitReportJson)
-                    ? null
-                    : Encoding.UTF8.GetBytes(springFitReportJson),
                 VrmBytes = bytes,
                 ReportBytes = Encoding.UTF8.GetBytes(JsonUtility.ToJson(report, true)),
                 CancellationToken = progress != null ? progress.CancellationToken : CancellationToken.None
@@ -1118,18 +1058,14 @@ namespace AvatarTransmute
                 yield return VrmExportStep.Work;
                 var extensions = new JObject { ["VRMC_vrm"] = vrm };
                 JObject springs = null;
-                SpringResponseFitBridge.Session springFitSession = null;
+                if (options.convertPhysBones)
                 {
-                    // Legacy path: unchanged statement order, so the default output stays byte-identical.
-                    if (options.convertPhysBones)
-                    {
-                        ExportProgressContext.SetStage(progress, "export/springs-and-colliders");
-                        springs = PhysBoneAdapter.Write(root, ids, glb.Nodes, options, report);
-                        springs = ImportedVrmAdapter.MergeSprings(root, ids, springs, options, report);
-                        // Normal/Ultra (both VRM versions) fit gravity against the unbent rest pose.
-                        if (springs != null) extensions["VRMC_springBone"] = springs;
-                        yield return VrmExportStep.Work;
-                    }
+                    ExportProgressContext.SetStage(progress, "export/springs-and-colliders");
+                    springs = PhysBoneAdapter.Write(root, ids, glb.Nodes, options, report);
+                    springs = ImportedVrmAdapter.MergeSprings(root, ids, springs, options, report);
+                    // Normal/Ultra (both VRM versions) fit gravity against the unbent rest pose.
+                    if (springs != null) extensions["VRMC_springBone"] = springs;
+                    yield return VrmExportStep.Work;
                 }
                 if (options.vrmVersion == VrmSpecVersion.Vrm1 && options.exportNodeConstraints)
                 {
@@ -1140,7 +1076,13 @@ namespace AvatarTransmute
                 glb.Json["extensions"] = extensions;
                 // Node圧縮ではVRM1の明示node参照を使って安全にremapし、その後VRM0へ変換する。
                 ExportProgressContext.SetStage(progress, "export/node-reduction");
-                if (options.reduceOutputNodes) OutputNodeReducer.Apply(glb, report);
+                int[] nodeMap = null;
+                if (options.reduceOutputNodes) OutputNodeReducer.Apply(glb, report, out nodeMap);
+                if (options.importedSpringTracking != null)
+                {
+                    options.importedSpringTracking.nodeMap = nodeMap;
+                    options.importedSpringTracking.finalNodes = glb.Nodes;
+                }
                 // Also sanitize names for general VRM export; node-index bindings are unchanged.
                 ClusterOutputPolicy.UniqueNames(glb.Nodes, glb.Json["extensions"]?["VRMC_vrm"]?["humanoid"]?["humanBones"]);
                 report.Add(Severity.Info,"OUTPUT_UNIQUE_NODE_NAMES","","Humanoid名を優先してノード名の重複を解消しました。骨・ウェイト・ノード参照は保持します。");
@@ -1182,8 +1124,6 @@ namespace AvatarTransmute
                             report.Add(Severity.Warning, "SPRING_NO_COLLIDERS", (string)spring["name"],
                                 "最終VRM 1.0 Springに有効な衝突対象がありません。元の参照と自動割当・静止姿勢の警告を確認してください。");
                 }
-                // Serialized after node reduction so the sidecar can also name the final node indices.
-                if (springFitSession != null) request.SpringFitReportJson = springFitSession.ToJson();
                 yield return VrmExportStep.Work;
                 ImportedVrmAdapter.PreserveMetadata(root, glb.Json, options, report);
 
@@ -1195,6 +1135,7 @@ namespace AvatarTransmute
                 yield return VrmExportStep.Work;
                 ExportProgressContext.SetStage(progress, "export/bone-normalization");
                 if (options.vrmVersion == VrmSpecVersion.Vrm0) Vrm0BoneNormalizer.Apply(glb, report);
+                ImportedVrmAdapter.EnsureImportedSpringsExported(root, glb.Json, options.vrmVersion, options);
                 yield return VrmExportStep.Work;
                 ExportProgressContext.SetStage(progress, "export/output-diagnostics");
                 SupportDiagnostics.CaptureOutput(root,glb.Json,options,progress);

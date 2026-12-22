@@ -14,7 +14,7 @@ namespace AvatarTransmute
     {
         public const string ApiVersion = "3.2";
         /// <summary>package.json の version と一致させる表示用バージョン。</summary>
-        public const string PackageVersion = "2.0.0-beta.1";
+        public const string PackageVersion = "2.0.0-beta.2";
         internal sealed class PreparedNdmfInput : IDisposable
         {
             internal GameObject source, input, temporary;

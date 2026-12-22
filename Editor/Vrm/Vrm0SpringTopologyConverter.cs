@@ -22,6 +22,20 @@ namespace AvatarTransmute
     /// </summary>
     internal static class Vrm0SpringTopologyConverter
     {
+        internal sealed class SkippedSpring
+        {
+            public int sourceRoot;
+            public int[] joints;
+        }
+
+        internal sealed class ShiftedSpring
+        {
+            public int sourceRoot;
+            public int[] joints;
+            public int shiftedRoot;
+            public int[] droppedJoints;
+        }
+
         internal sealed class Result
         {
             public int inputSprings;
@@ -29,10 +43,10 @@ namespace AvatarTransmute
             public int shiftedRoots;
             public int skippedOverlap;
             public int approximatedSubtrees;
-            // Node IDs of the pre-conversion Spring roots that were dropped solely because their
-            // VRM0 subtree overlapped an already accepted Spring. ReportLostVrm0SpringRoots uses
-            // these IDs directly so a same-named Spring cannot suppress another lost root.
-            public HashSet<int> skippedOverlapRoots = new HashSet<int>();
+            // Structured records of legitimate VRM0 exclusions so the final import check can
+            // exempt only the matching Spring / node records instead of the whole report.
+            public readonly List<SkippedSpring> skippedSprings = new List<SkippedSpring>();
+            public readonly List<ShiftedSpring> shiftedSprings = new List<ShiftedSpring>();
         }
 
         private sealed class Work
@@ -137,7 +151,11 @@ namespace AvatarTransmute
                 {
                     result.skippedOverlap++;
                     int sourceRoot = (int?)w.source["bones"]?[0] ?? w.explicitJoints[0];
-                    result.skippedOverlapRoots.Add(sourceRoot);
+                    result.skippedSprings.Add(new SkippedSpring
+                    {
+                        sourceRoot = sourceRoot,
+                        joints = (int[])w.explicitJoints.Clone()
+                    });
                     report?.Add(Severity.Warning, "VRM0_SPRING_OVERLAP_SKIPPED", w.comment,
                         "VRM0の再帰対象が採用済みSpringと重なります。この独立設定を省略しました。仮想Tailを持つ親チェーンは根元の動きを優先し、配下を親側の係数で近似します。独立した係数・衝突設定は保持できません。");
                     continue;
@@ -155,6 +173,13 @@ namespace AvatarTransmute
                 if (chosen.startIndex > 0)
                 {
                     result.shiftedRoots++;
+                    result.shiftedSprings.Add(new ShiftedSpring
+                    {
+                        sourceRoot = w.explicitJoints[0],
+                        joints = (int[])w.explicitJoints.Clone(),
+                        shiftedRoot = chosen.root,
+                        droppedJoints = w.explicitJoints.Take(chosen.startIndex).ToArray()
+                    });
                     report?.Add(Severity.Warning, "VRM0_SPRING_ROOT_SHIFTED", w.comment,
                         $"別Springとの二重駆動を避けるため、VRM 0.x Spring rootを node {w.explicitJoints[0]} → {chosen.root} へ切り下げました。根元側 {chosen.startIndex} Joint はこのSpringの対象外になります。");
                 }

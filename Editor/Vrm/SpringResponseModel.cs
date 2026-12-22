@@ -16,7 +16,8 @@ namespace AvatarTransmute
     //     SpringBone/Logic/SpringBoneSystem.cs:166-198
     //     Packages/com.soulflame.vrm-exporter/ThirdParty/UniVRM/com.vrmc.univrm/Runtime/
     //     SpringBone/Logic/SpringBoneJointState.cs:16-47
-    // The one-joint linearisation follows Plans/strategy/20261205_SPR-STIFF_design_sol.md section 2.
+    // The one-joint linearisation follows Plans/strategy/20261205_SPR-STIFF_design_sol.md section 2
+    // (git history ed9e7e9).
     // Limits and collisions are deliberately outside this model (the acceptance comparison is
     // collision-free); they are applied by the callers / the runtime after the length constraint.
     // ---------------------------------------------------------------------------------------------
@@ -327,7 +328,7 @@ namespace AvatarTransmute
     /// One-joint small angle linearisation:
     ///   x[n+1] = A x[n] - B x[n-1],  A = a (2 - d),  B = a (1 - d),
     ///   a = L / (L + sigma h q),    d = drag,  q = radial force (stiffness + gravity projection).
-    /// Section 2 of Plans/strategy/20261205_SPR-STIFF_design_sol.md.
+    /// Section 2 of Plans/strategy/20261205_SPR-STIFF_design_sol.md (git history ed9e7e9).
     /// </summary>
     internal readonly struct SpringLinearization
     {

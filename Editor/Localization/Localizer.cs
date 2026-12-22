@@ -79,8 +79,6 @@ namespace AvatarTransmute
             { "finding.LILTOON_RIMSHADE_CONFLICT", new[] { "MatCap 競合により lilToon RimShade 近似を省略", "lilToon RimShade skipped due to MatCap conflict", "因 MatCap 冲突跳过 lilToon RimShade 近似", "因 MatCap 衝突略過 lilToon RimShade 近似", "MatCap 충돌로 lilToon RimShade 근사를 생략했습니다" } },
             { "finding.LILTOON_BACKLIGHT_APPROXIMATED", new[] { "lilToon 逆光を上半球ハイライトで弱く近似", "lilToon Backlight weakly approximated via upper-hemisphere highlight", "已通过上半球高光弱近似 lilToon 逆光", "已透過上半球高光弱近似 lilToon 逆光", "상반구 하이라이트로 lilToon Backlight를 약하게 근사했습니다" } },
             { "finding.SPRING_LIMIT_EXTENDED_COLLIDER_EXPORTED", new[] { "角度制限の extended_collider フォールバックを併設", "Spring angle limit extended_collider fallback exported", "已附加角度限制的 extended_collider 回退碰撞体", "已附加角度限制的 extended_collider 回退碰撞體", "각도 제한의 extended_collider 폴백을 함께 내보냈습니다" } },
-            { "finding.VRM0_VIRTUAL_LIMIT_CAGE_APPLIED", new[] { "VRM 0.x Virtual Limit Cage を適用", "VRM 0.x Virtual Limit Cage applied", "已应用 VRM 0.x 虚拟限制笼", "已套用 VRM 0.x 虛擬限制籠", "VRM 0.x Virtual Limit Cage를 적용했습니다" } },
-            { "finding.VRM0_VIRTUAL_LIMIT_CAGE_BUDGET_FALLBACK", new[] { "Virtual Limit Cage 予算超過分を硬直補正へフォールバック", "Virtual Limit Cage over-budget chains fell back to stiffness compensation", "超出虚拟限制笼预算的链条已回退到刚度补偿", "超出虛擬限制籠預算的鏈已回退到剛度補償", "Virtual Limit Cage 예산 초과 체인을 강성 보정으로 폴백했습니다" } },
             { "finding.SPRING_GRAVITY_FALLOFF_PREBEND", new[] { "GravityFalloff 用に静止姿勢をプリベンド", "Rest pose pre-bent for GravityFalloff with recalculated bindposes", "已为 GravityFalloff 预弯曲静止姿势并重算绑定矩阵", "已為 GravityFalloff 預彎曲靜止姿勢並重算綁定矩陣", "GravityFalloff를 위해 정지 자세를 미리 구부리고 바인드 포즈를 다시 계산했습니다" } },
             { "finding.SPRING_FINAL_REST_CLEARANCE", new[] { "プリベンド後の最終静止姿勢で拡大半径を再検査", "Expanded radii rechecked against the final pre-bent rest pose", "在预弯曲后的最终静止姿势中重新检查扩大半径", "在預彎曲後的最終靜止姿勢中重新檢查擴大半徑", "미리 구부린 최종 정지 자세에서 확장 반경을 다시 검사했습니다" } },
             { "finding.OPTIMIZED_EXPORT", new[] { "軽量化してVRMを出力しました", "Optimized before VRM export", "优化后导出了 VRM", "最佳化後匯出了 VRM", "최적화 후 VRM을 내보냈습니다" } },
@@ -331,6 +329,7 @@ IMPORTED_EXPRESSION_WEIGHT
 IMPORTED_LICENSE_URL_MISSING
 IMPORTED_MTOON_SHADE
 IMPORTED_SPRING_COUNT
+IMPORTED_SPRING_COUNT_MISMATCH
 IMPORTED_SPRING_DUPLICATE
 IMPORTED_SPRING_NO_TAIL
 IMPORTED_VRM_PREFAB
@@ -499,6 +498,7 @@ ROUNDTRIP_IMPORTED_EXPRESSION_UV_UNSUPPORTED
 ROUNDTRIP_IMPORTED_EXPRESSION_WEIGHT
 ROUNDTRIP_IMPORTED_LICENSE_URL_MISSING
 ROUNDTRIP_IMPORTED_SPRING_COUNT
+ROUNDTRIP_IMPORTED_SPRING_COUNT_MISMATCH
 ROUNDTRIP_IMPORTED_SPRING_DUPLICATE
 ROUNDTRIP_IMPORTED_SPRING_NO_TAIL
 ROUNDTRIP_IMPORTED_VRM_PREFAB
@@ -569,7 +569,6 @@ SPRING_SELF_COLLIDER_SKIPPED
 SPRING_SOURCE_HIT_RADIUS_FITTED
 SPRING_SOURCE_REST_OVERLAP
 SPRING_STABLE_CONVERSION
-SPRING_VRM0_CALIBRATION_SPLIT
 SPRING_ZERO_LENGTH
 SUPPORT_SNAPSHOT_FAILED
 TANGENT_VALUES
@@ -676,7 +675,6 @@ BUILD|ビルド|Build|构建|建置|빌드
 BUILTINS|組み込み|Built-ins|内置|內建|기본 제공
 BUMP2ND|Bump 2nd|Bump 2nd|Bump 2nd|Bump 2nd|Bump 2nd
 BYTES|Bytes|Bytes|字节|位元組|바이트
-CALIBRATION|補正|Calibration|校准|校準|보정
 CANDIDATE|候補|Candidate|候选|候選|후보
 CANDIDATES|候補|Candidates|候选|候選|후보
 CAPSULE|Capsule|Capsule|胶囊|膠囊|캡슐
@@ -971,7 +969,6 @@ SNAPSHOT|スナップショット|Snapshot|快照|快照|스냅샷
 SOFT|ソフト|Soft|柔和|柔和|부드러움
 SOURCE|元|Source|来源|來源|원본
 SPECIAL|特殊|Special|特殊|特殊|특수
-SPLIT|分割|Split|拆分|拆分|분할
 SPRING|SpringBone|SpringBone|SpringBone|SpringBone|SpringBone
 SPRINGBONE|SpringBone|SpringBone|SpringBone|SpringBone|SpringBone
 STABLE|安定|Stable|稳定|穩定|안정

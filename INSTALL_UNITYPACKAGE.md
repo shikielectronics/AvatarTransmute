@@ -11,7 +11,7 @@ Unity 2022.3 用です。Avatar Transmute は VCC/UPM 版か `.unitypackage` 版
    - `com.unity.collections` — `2.5.7`
    - `com.unity.mathematics` — `1.3.2`
 3. 旧 `.unitypackage` 版から更新する場合は、まず `Assets/AvatarTransmute` 内に自分で保存した設定 `.asset` があれば別の場所へ移します。生成した VRM や軽量化コピーもパッケージフォルダ外に保存されていることを確認してください。次に Unity の **Project** ウィンドウで `Assets/AvatarTransmute` を削除してから、新しい `.unitypackage` をインポートします。これにより配布対象外になった旧 UI ファイルが残ってメニューに重複表示されるのを防げます。`ProjectSettings/AvatarTransmuteWindowState.asset` のアバター設定はそのまま保持されます。
-4. 全パッケージのインストールが完了したら `AvatarTransmute-2.0.0-beta.1.unitypackage` をインポートします。
+4. 全パッケージのインストールが完了したら `AvatarTransmute-2.0.0-beta.2.unitypackage` をインポートします。
 5. **Tools > SHIKI Avatar Tools > Avatar Transmute** から開きます。
 
 `.unitypackage` で導入するときは、SHIKI と Unity の依存パッケージを先に用意してください。
