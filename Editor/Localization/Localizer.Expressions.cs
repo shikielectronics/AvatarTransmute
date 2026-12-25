@@ -260,9 +260,15 @@ namespace AvatarTransmute
                     "BlendShape \"{0}\" has zero deformation",
                     "BlendShape“{0}”的变形量为 0", "BlendShape「{0}」的變形量為 0", "BlendShape 「{0}」의 변형량이 0" } },
                 { "expression.custom.unsupported_morph", new[] {
-                    "BlendShape「{0}」が 1 フレーム・フレーム重み 100 ではない",
-                    "BlendShape \"{0}\" does not have one frame with frame weight 100",
-                    "BlendShape“{0}”不是单帧且帧权重为 100", "BlendShape「{0}」不是單一影格且影格權重為 100", "BlendShape 「{0}」이(가) 단일 프레임 및 프레임 가중치 100이 아님" } },
+                    "BlendShape「{0}」のフレーム重みが不正で、重み 100 の形を計算できない",
+                    "BlendShape \"{0}\" has invalid frame weights, so its shape at weight 100 cannot be computed",
+                    "BlendShape“{0}”的帧权重无效，无法计算权重 100 的形状", "BlendShape「{0}」的影格權重無效，無法計算權重 100 的形狀", "BlendShape 「{0}」의 프레임 가중치가 올바르지 않아 가중치 100의 형태를 계산할 수 없음" } },
+                { "expression.custom.curved_morph", new[] {
+                    "BlendShape「{0}」は複数フレームで、VRM の直線的な動きでは形が最大 {1} mm ずれるため自動登録しない（必要なら手動で割り当ててください）",
+                    "BlendShape \"{0}\" has multiple frames and VRM's straight-line motion would be off by up to {1} mm, so it is not registered automatically (assign it manually if needed)",
+                    "BlendShape“{0}”包含多个帧，VRM 的直线运动最多会偏差 {1} mm，因此不自动注册（如有需要请手动分配）",
+                    "BlendShape「{0}」包含多個影格，VRM 的直線運動最多會偏差 {1} mm，因此不自動註冊（如有需要請手動指派）",
+                    "BlendShape 「{0}」은(는) 여러 프레임이며 VRM의 직선 움직임으로는 최대 {1} mm 어긋나므로 자동 등록하지 않음(필요하면 직접 할당하세요)" } },
                 { "expression.custom.no_controller", new[] {
                     "カスタム FX コントローラーが見つかりません。NDMF 処理後の最終 FX とメニューを確認してください。",
                     "No custom FX controller was found. Check the final FX and menu after NDMF processing.",
@@ -360,9 +366,9 @@ namespace AvatarTransmute
                     "The FX Animator could not be sampled: {0}",
                     "无法采样 FX Animator：{0}", "無法取樣 FX Animator：{0}", "FX Animator를 샘플링할 수 없습니다: {0}" } },
                 { "expression.custom.ma_unprocessed", new[] {
-                    "未処理の Modular Avatar 設定があります。MA のメニュー・FX は NDMF 処理後の書き出しコピーでのみ抽出できます。出力時に自動 NDMF を有効にするか、NDMF コピーで確認してください。",
-                    "Unprocessed Modular Avatar settings remain. MA menus and FX can only be sampled from the NDMF-processed export copy. Enable automatic NDMF during export or check an NDMF copy.",
-                    "存在未处理的 Modular Avatar 设置。MA 菜单和 FX 只能从 NDMF 处理后的导出副本中提取。请在导出时启用自动 NDMF，或使用 NDMF 副本进行检查。", "存在未處理的 Modular Avatar 設定。MA 選單和 FX 只能從 NDMF 處理後的匯出副本中擷取。請在匯出時啟用自動 NDMF，或使用 NDMF 副本進行檢查。", "처리되지 않은 Modular Avatar 설정이 있습니다. MA 메뉴와 FX는 NDMF 처리된 내보내기 사본에서만 추출할 수 있습니다. 내보낼 때 자동 NDMF를 활성화하거나 NDMF 사본으로 확인하세요." } },
+                    "未処理の MA 衣装の設定があります。MA衣装を反映してください。出力時に自動で反映するか、確定コピーで確認できます。",
+                    "Unprocessed MA outfit settings remain. Apply MA outfits. They are applied automatically on export, or you can check a finalized copy.",
+                    "存在未处理的 MA 服装设置。请应用 MA 服装。导出时会自动应用，也可使用最终副本确认。", "存在未處理的 MA 服裝設定。請套用 MA 服裝。匯出時會自動套用，也可使用確定副本確認。", "처리되지 않은 MA 의상 설정이 있습니다. MA 의상을 반영하세요. 내보낼 때 자동으로 반영되거나 확정 복사본에서 확인할 수 있습니다." } },
                 { "expression.custom.state_behaviour", new[] {
                     "FX の State Behaviour（Parameter Driver など）は、共有アセットへの副作用を防ぐためサンプリング用コピーからすべて除去して評価します。State Behaviour が変更するパラメーターや VRChat 上での実際の動作は VRChat で確認してください。",
                     "State Behaviours in the FX (such as Parameter Drivers) are stripped from the sampling copy so user code cannot run or modify shared assets. Verify parameter changes driven by State Behaviours and actual behavior in VRChat.",

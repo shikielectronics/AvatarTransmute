@@ -40,6 +40,22 @@ namespace AvatarTransmute
                     "歩行・ジャンプ時の揺れ物貫通・捲れを防ぐ補正を適用しました",
                     "Applied a locomotion guard to prevent spring penetration and roll-up while walking and jumping",
                     "已应用行走与跳跃时的摇晃物防穿透、防翻卷保护校正", "已套用行走與跳躍時的搖晃物防穿透、防翻捲保護校正", "걸음·점프 시 흔들림 관통과 말림을 막는 보정을 적용했습니다" } },
+                { "finding.VRM1_SPEC_UNSAFE", new[] {
+                    "動いたときに裏返る、または戻らないことがある揺れ物です",
+                    "This spring may flip over or fail to return when moving",
+                    "此摇晃物在移动时可能翻转或无法复位", "此搖晃物在移動時可能翻轉或無法復位", "움직일 때 뒤집히거나 돌아오지 않을 수 있는 흔들림입니다" } },
+                { "finding.VRM1_SPEC_INVALID_INPUT", new[] {
+                    "不正な数値があるため揺れ物を書き出しませんでした",
+                    "Spring not exported because it contains invalid numbers",
+                    "因包含无效数值，未导出此摇晃物", "因包含無效數值，未匯出此搖晃物", "잘못된 수치가 있어 이 흔들림을 내보내지 않았습니다" } },
+                { "finding.VRM1_SPEC_INVALID_SHARED", new[] {
+                    "ボーンまたはColliderの不正な数値のため書き出せません",
+                    "Cannot export: a bone or collider contains invalid numbers",
+                    "因骨骼或碰撞体包含无效数值而无法导出", "因骨骼或碰撞體包含無效數值而無法匯出", "본 또는 콜라이더에 잘못된 수치가 있어 내보낼 수 없습니다" } },
+                { "finding.VRM1_SPEC_MOTION_MATCH", new[] {
+                    "移動・旋回時の揺れを元のPhysBoneに合わせました",
+                    "Matched spring motion while moving and turning to the original PhysBone",
+                    "已使移动与转身时的摇晃接近原 PhysBone", "已使移動與轉身時的搖晃接近原 PhysBone", "이동·회전 시 흔들림을 원본 PhysBone에 맞췄습니다" } },
                 { "finding.VRM1_ULTRA_CAPTURED", new[] {
                     "Ultraモードで実機PhysBoneを採取（VRM 1.0）",
                     "Real PhysBone captured for Ultra mode (VRM 1.0)",
@@ -92,6 +108,38 @@ namespace AvatarTransmute
                     "コライダー球の数が多すぎます",
                     "Too many collider spheres",
                     "碰撞球数量过多", "碰撞球數量過多", "콜라이더 구가 너무 많습니다" } },
+                { "finding.VRM0_WORLD_CENTER_SWITCHED", new[] {
+                    "移動時に崩れるのを防ぐため、移動だけで起きる揺れを抑えました",
+                    "Reduced motion-only sway to stop chains breaking during locomotion",
+                    "为防止移动时崩坏，抑制了仅由移动引起的摇晃", "為防止移動時崩壞，抑制了僅由移動引起的搖晃", "이동 시 무너짐을 막기 위해 이동만으로 생기는 흔들림을 억제했습니다" } },
+                { "finding.VRM0_LOCOMOTION_UNSTABLE", new[] {
+                    "移動時の揺れがアバタールートを中心にしても残っています",
+                    "Locomotion sway remains even with the avatar root as center",
+                    "即使以虚拟形象根节点为中心，移动时的摇晃仍然存在", "即使以虛擬形象根節點為中心，移動時的搖晃仍然存在", "아바타 루트를 중심으로 해도 이동 시 흔들림이 남아 있습니다" } },
+                { "finding.VRM0_REST_COLLIDER_CLEARED", new[] {
+                    "静止時に押されるコライダーを調整しました",
+                    "Adjusted colliders that pushed the chain at rest",
+                    "调整了静止时会推挤的碰撞体", "調整了靜止時會推擠的碰撞體", "정지 시 밀어내는 콜라이더를 조정했습니다" } },
+                { "finding.VRM0_STATIC_REST_PRIORITY", new[] {
+                    "静止姿勢を優先して重力を調整しました",
+                    "Adjusted gravity to preserve the resting pose",
+                    "为保持静止姿势调整了重力", "為保持靜止姿勢調整了重力", "정지 자세를 우선해 중력을 조정했습니다" } },
+                { "finding.VRM0_LIMIT_CAGE_REST_REMOVED", new[] {
+                    "静止時にめり込む角度制限のコライダーを外しました",
+                    "Removed an angle-limit collider that pushed the chain at rest",
+                    "移除了静止时会推挤的角度限制碰撞体", "移除了靜止時會推擠的角度限制碰撞體", "정지 시 밀어내는 각도 제한 콜라이더를 제거했습니다" } },
+                { "finding.VRM0_VIRTUAL_LIMIT_REMOVED", new[] {
+                    "静止時にめり込む角度制限の補助コライダーを置きませんでした",
+                    "Skipped an angle-limit helper collider that would push the chain at rest",
+                    "未放置静止时会推挤的角度限制辅助碰撞体", "未放置靜止時會推擠的角度限制輔助碰撞體", "정지 시 밀어낼 수 있는 각도 제한 보조 콜라이더를 넣지 않았습니다" } },
+                { "finding.VRM0_VIRTUAL_LIMIT_UNAVAILABLE", new[] {
+                    "角度制限の補助コライダーを配置できませんでした",
+                    "Could not place an angle-limit helper collider",
+                    "无法放置角度限制辅助碰撞体", "無法放置角度限制輔助碰撞體", "각도 제한 보조 콜라이더를 배치하지 못했습니다" } },
+                { "finding.VRM0_CENTER_REFERENCE_NODE", new[] {
+                    "基準ボーンがない鎖に専用の基準ノードを追加しました",
+                    "A dedicated reference node was added for chains without a suitable ancestor bone",
+                    "为没有合适祖先骨骼的摇晃链添加了专用基准节点", "為沒有合適祖先骨骼的搖晃鏈新增了專用基準節點", "적절한 상위 본이 없는 체인에 전용 기준 노드를 추가했습니다" } },
                 { "finding.COLLIDER_ORIGIN_SUMMARY", new[] {
                     "コライダー割当の出所",
                     "Collider assignment origins",

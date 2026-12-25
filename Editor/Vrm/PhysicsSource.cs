@@ -149,7 +149,13 @@ namespace AvatarTransmute
             var ignore = Required(so, portable ? "m_ignoreTransforms.m_value" : "ignoreTransforms");
             var cols = Required(so, portable ? "m_colliders.m_value" : "colliders");
             for (int i = 0; i < ignore.arraySize; i++)
-                if (ignore.GetArrayElementAtIndex(i).objectReferenceValue is Transform t) s.ignored.Add(t);
+            {
+                if (!(ignore.GetArrayElementAtIndex(i).objectReferenceValue is Transform t)) continue;
+                // VRChat's InitTransforms and NDMF's Portable traversal only test children against
+                // ignoreTransforms; root and ancestor entries have no effect there.
+                if (t == s.root || s.root.IsChildOf(t)) continue;
+                s.ignored.Add(t);
+            }
             for (int i = 0; i < cols.arraySize; i++)
                 s.AddCollider(cols.GetArrayElementAtIndex(i).objectReferenceValue as Component,
                     ColliderOrigin.Explicit); // Preserve missing slots for per-source diagnostics.

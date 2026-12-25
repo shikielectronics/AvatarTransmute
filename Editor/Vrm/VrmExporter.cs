@@ -247,6 +247,18 @@ namespace AvatarTransmute
         {
             if (!root || options == null)
                 throw new ArgumentNullException();
+            var owned = new List<UnityEngine.Object>();
+            var normalized = AvatarRootScale.Prepare(root, owned);
+            try
+            {
+                foreach (var progress in ValidateNormalizedStaged(normalized, options))
+                    yield return progress;
+            }
+            finally { AvatarRootScale.Release(normalized, root, owned); }
+        }
+
+        private static IEnumerable<VrmValidationProgress> ValidateNormalizedStaged(GameObject root, VrmExportOptions options)
+        {
             ExpressionAssignmentStatus.NormalizeLists(options);
             options.ApplyFixedMaterialLightingPolicy();
             bool migrateLegacySpringMode = (int)options.springConversionMode != 0 &&
@@ -295,7 +307,7 @@ namespace AvatarTransmute
             }
             if (ModularAvatarBake.HasComponents(root))
                 r.Add(Severity.Error, "NDMF_BAKE_REQUIRED", "",
-                    "未処理のMA/Meshia/AAO設定があります。MAは先にNDMFコピーを作成してください。Meshia/AAOのみの場合は公開API/UIからの検証・出力時に自動適用されます。");
+                    "未処理のMA/Meshia/AAO設定があります。MA衣装を反映してください（確定コピーを作成）。Meshia/AAOのみの場合は公開API/UIからの検証・出力時に自動適用されます。");
             if (string.IsNullOrWhiteSpace(options.title) ||
                 string.IsNullOrWhiteSpace(options.author))
                 r.Add(Severity.Error, "META_REQUIRED", "", "モデル名と作者名を入力してください。");
@@ -348,9 +360,13 @@ namespace AvatarTransmute
             if (!options.acceptApproximation)
                 r.Add(Severity.Error, "APPROXIMATION", "",
                       "マテリアル・揺れ物・ギミックの変換範囲を確認してください。");
-            if (root.transform.localScale != Vector3.one)
-                r.Add(Severity.Error, "ROOT_SCALE", "",
-                      "ルートScaleは(1,1,1)が必要です。本版は自動正規化しません。");
+            string rootScaleProblem = AvatarRootScale.Problem(root.transform.localScale);
+            if (rootScaleProblem != null)
+                r.Add(Severity.Error, "ROOT_SCALE", "", rootScaleProblem);
+            var appliedRootScale = AvatarRootScale.AppliedScale(root);
+            if (appliedRootScale.HasValue)
+                r.Add(Severity.Info, "ROOT_SCALE_APPLIED", "",
+                    $"アバターのルートの Scale {appliedRootScale.Value:G6} を反映し、VRChat で見える大きさのまま書き出します。元のアバターは変更しません。");
             var animator = root.GetComponent<Animator>();
             if (!animator || !animator.avatar || !animator.avatar.isValid ||
                 !animator.avatar.isHuman)
@@ -463,11 +479,7 @@ namespace AvatarTransmute
                         break;
                     }
                 }
-                foreach (int s in BlendShapeUsage.Retained(root, renderer, options, validationPerfectSyncPlan))
-                    if (mesh.GetBlendShapeFrameCount(s) != 1 ||
-                        Mathf.Abs(mesh.GetBlendShapeFrameWeight(s, 0) - 100) > 0.001f)
-                        r.Add(Severity.Error, "MULTIFRAME_MORPH", path,
-                              "BlendShapeは1フレーム・フレーム重み100に対応しています。");
+                ReportBlendShapeFrames(root, renderer, mesh, path, options, validationPerfectSyncPlan, r);
                 if (renderer is SkinnedMeshRenderer skin)
                 {
                     int boneCount = skin.bones.Length;
@@ -665,10 +677,43 @@ namespace AvatarTransmute
             yield return new VrmValidationProgress(1f, r);
         }
 
-        public static ExportResult Export(GameObject root, VrmExportOptions options, string absolutePath)
+        // VRM plays a blend shape on a straight line, so say where a shape that is used leaves it visibly.
+        private static void ReportBlendShapeFrames(GameObject root, Renderer renderer, Mesh mesh, string path,
+            VrmExportOptions options, PerfectSyncPlan perfectSyncPlan, AvatarReport report)
+        {
+            var retained = BlendShapeUsage.Retained(root, renderer, options, perfectSyncPlan);
+            var unreadable = retained.Where(s => !BlendShapeFrames.CanExport(mesh, s)).ToList();
+            if (unreadable.Count > 0)
+                report.Add(Severity.Error, "MULTIFRAME_MORPH", path,
+                    "BlendShape のフレーム重みが不正で、重み 100 の形を計算できません: " +
+                    BlendShapeUsage.FormatNames(unreadable.Select(mesh.GetBlendShapeName)) +
+                    "。元のモデルでフレーム重みを 100 にするか、この BlendShape を使わないでください。");
+            var curved = retained.Where(s => !BlendShapeFrames.IsLinear(mesh, s)).Except(unreadable).ToList();
+            if (curved.Count == 0) return;
+            var baked = new HashSet<int>(BlendShapeUsage.BakedAndKept(root, renderer, options, perfectSyncPlan));
+            var skin = renderer as SkinnedMeshRenderer;
+            var visible = new List<string>();
+            foreach (int s in curved)
+            {
+                var error = BlendShapeFrames.MeasureLinearError(root, renderer, mesh, s,
+                    BlendShapeUsage.LargestExpressionWeight(root, renderer, mesh.GetBlendShapeName(s), options, perfectSyncPlan),
+                    baked.Contains(s) || !skin ? 0f : skin.GetBlendShapeWeight(s));
+                if (error.Visible) visible.Add(error.Describe(mesh.GetBlendShapeName(s)));
+            }
+            if (visible.Count > 0)
+                report.Add(Severity.Warning, "MULTIFRAME_MORPH", path,
+                    "複数フレームの BlendShape は、VRM では重み 0 から 100 まで真っすぐ動きます。重み 100 の形は同じですが、途中の形が元とずれます: " +
+                    BlendShapeUsage.FormatNames(visible) + "。表情を途中の強さで使うときは見た目を確認してください。");
+        }
+
+        public static ExportResult Export(GameObject root, VrmExportOptions options, string absolutePath,
+            IList<ModularAvatarOutfits.AppliedState> appliedOutfits = null)
         {
             var appearance = new AvatarReport();
-            var copy = VrcInitialState.Prepare(root, options.applyVrcInitialState, appearance, options.parameterOverrides);
+            var applied = appliedOutfits ?? (AvatarTransmuteApi.AppliesExternalNdmf(root, options)
+                ? null : Array.Empty<ModularAvatarOutfits.AppliedState>());
+            var copy = VrcInitialState.PrepareWithOptions(root, options.applyVrcInitialState, appearance, options,
+                false, applied);
             try { return Export(copy, options, absolutePath, appearance); }
             finally { if (copy != root) UnityEngine.Object.DestroyImmediate(copy); }
         }
@@ -747,6 +792,22 @@ namespace AvatarTransmute
         }
 
         internal static IEnumerator<VrmExportStep> ExportStaged(GameObject root, VrmExportOptions options,
+            string absolutePath, AvatarReport appearance, ExportProgressContext progress,
+            AvatarReport prevalidatedReport, VrmExportOptions prevalidatedOptions,
+            VrmExportStagedState state, bool writeOutputFiles)
+        {
+            var owned = new List<UnityEngine.Object>();
+            var normalized = AvatarRootScale.Prepare(root, owned);
+            try
+            {
+                using (var steps = ExportNormalizedStaged(normalized, options, absolutePath, appearance, progress,
+                           prevalidatedReport, prevalidatedOptions, state, writeOutputFiles))
+                    while (steps.MoveNext()) yield return steps.Current;
+            }
+            finally { AvatarRootScale.Release(normalized, root, owned); }
+        }
+
+        private static IEnumerator<VrmExportStep> ExportNormalizedStaged(GameObject root, VrmExportOptions options,
             string absolutePath, AvatarReport appearance, ExportProgressContext progress,
             AvatarReport prevalidatedReport, VrmExportOptions prevalidatedOptions,
             VrmExportStagedState state, bool writeOutputFiles)
@@ -947,6 +1008,7 @@ namespace AvatarTransmute
                         ExportProgressContext.SetStage(progress, "export/mesh-complete");
                         yield return VrmExportStep.Work;
                     }
+                materials.OutlineFaces.Finish();
                 var meshIndices = new Dictionary<Renderer, int>();
                 foreach (var renderer in outputRenderers)
                 {
@@ -1115,7 +1177,8 @@ namespace AvatarTransmute
                 else if (springs != null)
                 {
                     // Normal/Ultra rewrite the PhysBone chains' coefficients; always strips the private source data.
-                    Vrm.Vrm0Spec.Vrm1SpecSprings.Apply(glb.Nodes, springs, options, report);
+                    Vrm.Vrm0Spec.Vrm1SpecSprings.Apply(glb.Nodes, springs, options, report,
+                        glb.Json["extensions"]?["VRMC_vrm"]?["humanoid"]);
                     // GravityFalloff prebend and the plane fallback spheres change the final rest
                     // pose/collider set after PhysBoneAdapter. Re-check expanded radii here.
                     StableSpringConversion.FinalizeVrm1SpringColliders(glb.Nodes, springs, report);
@@ -1131,7 +1194,7 @@ namespace AvatarTransmute
                 // VRM 1.0 の VRMC_vrm / VRMC_springBone は glTF root.extensions の直下にあるため、
                 // ネスト探索だけでは拾えない。VRM 1.0 に限って root extension 名を明示的に収集する。
                 // VRM 0.x 側の宣言ロジックは従来のまま変更しない。
-                glb.Json["extensionsUsed"] = BuildExtensionsUsed(glb.Json, glb.Materials, options.vrmVersion);
+                glb.Json["extensionsUsed"] = BuildExtensionsUsed(glb.Json, glb.Materials, options.vrmVersion, glb.Nodes);
                 yield return VrmExportStep.Work;
                 ExportProgressContext.SetStage(progress, "export/bone-normalization");
                 if (options.vrmVersion == VrmSpecVersion.Vrm0) Vrm0BoneNormalizer.Apply(glb, report);
@@ -1152,7 +1215,10 @@ namespace AvatarTransmute
                 if (options.vrmVersion == VrmSpecVersion.Vrm1) ConversionDiagnostics.RestCollisions(built.Json, report);
                 report.Add(Severity.Info, "OUTPUT_REFERENCES_VALID", "",
                     $"{(options.vrmVersion == VrmSpecVersion.Vrm0 ? "VRM 0.x" : "VRM 1.0")}のGLBバッファ・メッシュ・ボーン・表情・揺れ物・画像参照の整合性検査に合格しました。外観・動作の保証ではありません。");
-                if (options.targetPlatform == TargetPlatform.Cluster) ClusterOutputPolicy.Validate(built.Json, -1, report, options.vrmVersion);
+                if (options.targetPlatform == TargetPlatform.Cluster)
+                    ClusterOutputPolicy.Validate(built.Json, -1, report, options.vrmVersion);
+                else
+                    ClusterOutputPolicy.ReportGeneralLimits(built.Json, bytes.LongLength, options.vrmVersion, report);
             }
             }
             finally
@@ -1160,7 +1226,8 @@ namespace AvatarTransmute
                 MaterialTiming.CompleteExport();
             }
         }
-        internal static JArray BuildExtensionsUsed(JObject json, JArray materials, VrmSpecVersion version)
+        internal static JArray BuildExtensionsUsed(JObject json, JArray materials, VrmSpecVersion version,
+            JArray nodes = null)
         {
             var used = new HashSet<string> { version == VrmSpecVersion.Vrm0 ? "VRM" : "VRMC_vrm" };
 
@@ -1173,7 +1240,8 @@ namespace AvatarTransmute
                     used.Add(extension.Name);
 
             CollectExtensions(json?["extensions"], used);
-            CollectExtensions(json?["nodes"], used);
+            // GlbBuilder puts the nodes into the JSON only when it writes the file.
+            CollectExtensions(nodes ?? json?["nodes"], used);
             CollectExtensions(materials, used);
             return new JArray(used.OrderBy(x => x));
         }
@@ -1218,13 +1286,17 @@ namespace AvatarTransmute
                     SkinBindingRepair.OrderByOutputNode(skinBinding, nodes);
             }
             var bakedShapes = BlendShapeUsage.Baked(root, renderer, options, perfectSyncPlan);
-            var bakedGeometry = renderer is SkinnedMeshRenderer bakedSkin && bakedShapes.Count > 0
-                ? BlendShapeBaker.Bake(bakedSkin, mesh, bakedShapes)
+            var bakedAndKept = BlendShapeUsage.BakedAndKept(root, renderer, options, perfectSyncPlan);
+            var currentLook = bakedShapes.Concat(bakedAndKept).OrderBy(i => i).ToList();
+            float? BakedWeight(int shape) => bakedAndKept.Contains(shape)
+                ? ((SkinnedMeshRenderer)renderer).GetBlendShapeWeight(shape) : (float?)null;
+            var bakedGeometry = renderer is SkinnedMeshRenderer bakedSkin && currentLook.Count > 0
+                ? BlendShapeBaker.Bake(bakedSkin, mesh, currentLook)
                 : new BlendShapeBakedGeometry { positions = mesh.vertices, normals = mesh.normals, tangents = mesh.tangents };
-            if (bakedShapes.Count > 0)
+            if (currentLook.Count > 0)
                 report.Add(Severity.Info, "CURRENT_BLENDSHAPES_BAKED", renderer.name,
                     "現在Weightが0以外の体型BlendShapeをベース形状へ焼き込みました: " +
-                    string.Join(", ", bakedShapes.Select(i => mesh.GetBlendShapeName(i) + "=" + ((SkinnedMeshRenderer)renderer).GetBlendShapeWeight(i).ToString("F1") + "%")));
+                    string.Join(", ", currentLook.Select(i => mesh.GetBlendShapeName(i) + "=" + ((SkinnedMeshRenderer)renderer).GetBlendShapeWeight(i).ToString("F1") + "%")));
             var normalizedNormals = new Vector3[bakedGeometry.normals.Length];
             for (int i = 0; i < normalizedNormals.Length; i++)
                 normalizedNormals[i] = bakedGeometry.normals[i].normalized;
@@ -1323,27 +1395,24 @@ namespace AvatarTransmute
             }
             foreach (int s in retainedShapes)
             {
-                var v = new Vector3[mesh.vertexCount];
-                var n = new Vector3[v.Length];
-                var t = new Vector3[v.Length];
-                mesh.GetBlendShapeFrameVertices(s, 0, v, n, t);
-                var target = new JObject { ["POSITION"] = glb.Floats(Vectors(v), 3, "VEC3", true),
-                                          ["NORMAL"] = glb.Floats(Vectors(n), 3, "VEC3") };
+                var delta = BlendShapeFrames.ForExport(mesh, s, BakedWeight(s));
+                var target = new JObject { ["POSITION"] = glb.Floats(Vectors(delta.positions), 3, "VEC3", true),
+                                          ["NORMAL"] = glb.Floats(Vectors(delta.normals), 3, "VEC3") };
                 if (attributes["TANGENT"] != null)
-                    target["TANGENT"] = glb.Floats(Vectors(t), 3, "VEC3");
+                    target["TANGENT"] = glb.Floats(Vectors(delta.tangents), 3, "VEC3");
                 targets.Add(target);
                 names.Add(mesh.GetBlendShapeName(s));
                 morphWeights.Add(
-                    renderer is SkinnedMeshRenderer sk ? sk.GetBlendShapeWeight(s) / 100f : 0);
+                    renderer is SkinnedMeshRenderer sk && !BakedWeight(s).HasValue ? sk.GetBlendShapeWeight(s) / 100f : 0);
             }
             var primitives = new JArray();
             var mats = renderer.sharedMaterials;
             var atlasBatches = MaterialAtlasOptimizer.Build(root, renderer, mesh, materials, options, report);
             var atlasSubMeshes = new HashSet<int>(atlasBatches.SelectMany(x => x.subMeshes));
             foreach (var atlasBatch in atlasBatches)
-                primitives.Add(BuildAtlasPrimitive(glb, renderer, mesh, bakedGeometry, retainedShapes, atlasBatch, options, report, skinBinding));
+                primitives.Add(BuildAtlasPrimitive(glb, renderer, mesh, bakedGeometry, retainedShapes, BakedWeight, atlasBatch, options, report, skinBinding, materials.OutlineFaces));
 
-            var batches = new Dictionary<(int material, bool ignoreColor), List<int>>();
+            var batches = new Dictionary<(int material, bool ignoreColor), (List<int> triangles, List<bool> deletedOutline)>();
             for (int sub = 0; sub < mesh.subMeshCount; sub++)
             {
                 if (atlasSubMeshes.Contains(sub)) continue;
@@ -1354,12 +1423,14 @@ namespace AvatarTransmute
                 var batchKey = (materialId, LilToonBaker.IsLilToon(sourceMaterial));
                 report.Add(Severity.Info,"EXPORT_SUBMESH",AvatarIds.Label(root.transform,renderer.transform),
                     $"subMesh {sub}: {triangles.Length/3:N0}面 / 材質 {sourceMaterial?.name} / Shader {sourceMaterial?.shader?.name} / RenderType {sourceMaterial?.GetTag("RenderType",false,"")} / Cull {(sourceMaterial && sourceMaterial.HasProperty("_Cull") ? sourceMaterial.GetFloat("_Cull").ToString() : "既定")}");
-                if (!batches.TryGetValue(batchKey, out var indices)) batches[batchKey] = indices = new List<int>();
-                indices.AddRange(triangles);
+                if (!batches.TryGetValue(batchKey, out var faces)) batches[batchKey] = faces = (new List<int>(), new List<bool>());
+                faces.triangles.AddRange(triangles);
+                faces.deletedOutline.AddRange(materials.OutlineFaces.DeletedFaces(materialId, sourceMaterial, mesh, triangles));
             }
             foreach (var batch in batches.OrderBy(x => x.Key.material).ThenBy(x => x.Key.ignoreColor))
             {
-                var triangles = batch.Value.ToArray();
+                var triangles = batch.Value.triangles.ToArray();
+                var deletedOutline = batch.Value.deletedOutline.ToArray();
                 for (int i = 0; i < triangles.Length; i += 3)
                 {
                     int tmp = triangles[i + 1];
@@ -1368,7 +1439,7 @@ namespace AvatarTransmute
                 }
                 var primitive =
                     new JObject { ["attributes"] = MeshAttributePolicy.ForMaterial(attributes,batch.Key.ignoreColor),
-                                  ["indices"] = glb.Indices(triangles),
+                                  ["indices"] = materials.OutlineFaces.Indices(triangles, deletedOutline),
                                   ["material"] = batch.Key.material,
                                   ["mode"] = 4 };
                 if (targets.Count > 0)
@@ -1376,6 +1447,7 @@ namespace AvatarTransmute
                 if(batch.Key.ignoreColor && attributes["COLOR_0"]!=null)
                     report.Add(Severity.Info,"LILTOON_VERTEX_COLOR_IGNORED",renderer.name,"lilToonが基本色に使わない頂点色を、この材質のCOLOR_0から除外しました。元メッシュの頂点色は保持します。");
                 primitives.Add(primitive);
+                materials.OutlineFaces.Register(primitive, triangles, deletedOutline);
             }
             if (primitives.Count == 0)
                 throw new InvalidDataException("出力する面がありません: " + mesh.name);
@@ -1392,8 +1464,8 @@ namespace AvatarTransmute
         }
 
         private static JObject BuildAtlasPrimitive(GlbBuilder glb, Renderer renderer, Mesh mesh,
-            BlendShapeBakedGeometry bakedGeometry, List<int> retainedShapes, MaterialAtlasBatch batch,
-            VrmExportOptions options, AvatarReport report, SkinBindingRepairResult skinBinding)
+            BlendShapeBakedGeometry bakedGeometry, List<int> retainedShapes, Func<int, float?> bakedWeight, MaterialAtlasBatch batch,
+            VrmExportOptions options, AvatarReport report, SkinBindingRepairResult skinBinding, OutlineFaceSplitter outlineFaces)
         {
             var sourceUv = mesh.uv;
             if (sourceUv.Length != mesh.vertexCount) throw new InvalidDataException("アトラス結合にはUV0が必要です: " + mesh.name);
@@ -1401,6 +1473,7 @@ namespace AvatarTransmute
             var sourceIndices = new List<int>();
             var remappedUv = new List<Vector2>();
             var indices = new List<int>();
+            var deletedOutline = new List<bool>();
             var map = new Dictionary<(int vertex, int region), int>();
             foreach (int sub in batch.subMeshes)
             {
@@ -1408,7 +1481,9 @@ namespace AvatarTransmute
                 var material = sub < mats.Length ? mats[sub] : null;
                 if (!material || !batch.rects.TryGetValue(material, out var rect) || !batch.regions.TryGetValue(material, out int region))
                     throw new InvalidDataException("アトラス領域の対応がありません: " + renderer.name + " / subMesh " + sub);
-                foreach (int sourceIndex in mesh.GetTriangles(sub))
+                var triangles = mesh.GetTriangles(sub);
+                deletedOutline.AddRange(outlineFaces.DeletedFaces(batch.materialId, material, mesh, triangles));
+                foreach (int sourceIndex in triangles)
                 {
                     var key = (sourceIndex, region);
                     if (!map.TryGetValue(key, out int local))
@@ -1460,15 +1535,15 @@ namespace AvatarTransmute
                 attributes["JOINTS_0"] = glb.Indices(joints.ToArray(), true);
                 attributes["WEIGHTS_0"] = glb.Floats(values.ToArray(), 4, "VEC4");
             }
-            var primitive = new JObject { ["attributes"] = attributes, ["indices"] = glb.Indices(indices.ToArray()),
+            var primitive = new JObject { ["attributes"] = attributes, ["indices"] = outlineFaces.Indices(indices.ToArray(), deletedOutline.ToArray()),
                 ["material"] = batch.materialId, ["mode"] = 4 };
             if (retainedShapes.Count > 0)
             {
                 var targets = new JArray();
                 foreach (int shape in retainedShapes)
                 {
-                    var v = new Vector3[mesh.vertexCount]; var n = new Vector3[v.Length]; var tangents = new Vector3[v.Length];
-                    mesh.GetBlendShapeFrameVertices(shape, 0, v, n, tangents);
+                    var delta = BlendShapeFrames.ForExport(mesh, shape, bakedWeight(shape));
+                    Vector3[] v = delta.positions, n = delta.normals, tangents = delta.tangents;
                     var target = new JObject {
                         ["POSITION"] = glb.Floats(Vectors(sourceIndices.Select(i => v[i]).ToArray()), 3, "VEC3", true),
                         ["NORMAL"] = glb.Floats(Vectors(sourceIndices.Select(i => n[i]).ToArray()), 3, "VEC3")
@@ -1479,6 +1554,7 @@ namespace AvatarTransmute
                 }
                 primitive["targets"] = targets;
             }
+            outlineFaces.Register(primitive, indices.ToArray(), deletedOutline.ToArray());
             report.Add(Severity.Info, "EXPORT_ATLAS_PRIMITIVE", renderer.name,
                 $"アトラス結合primitive: subMesh {batch.subMeshes.Count}個 → 1 / 頂点参照 {sourceIndices.Count:N0}。材質境界ではUVを安全に分離するため必要な頂点だけ複製しています。");
             return primitive;

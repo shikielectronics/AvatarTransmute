@@ -411,11 +411,19 @@ namespace AvatarTransmute
                             int index = skin.sharedMesh.GetBlendShapeIndex(shape.Shape);
                             if (index < 0)
                                 failure = Localizer.Format("expression.custom.missing_shape", shape.Shape);
-                            else if (!BlendShapeUsage.CanBake(skin.sharedMesh, index) ||
-                                Mathf.Abs(skin.sharedMesh.GetBlendShapeFrameWeight(index, 0) - 100f) > 0.001f)
+                            else if (!BlendShapeFrames.CanExport(skin.sharedMesh, index))
                                 failure = Localizer.Format("expression.custom.unsupported_morph", shape.Shape);
                             else if (!shapeCache.Effective(skin.sharedMesh, shape.Shape))
                                 failure = Localizer.Format("expression.custom.zero_delta", shape.Shape);
+                            else
+                            {
+                                // Nobody chose this shape by hand, so do not register one that looks different.
+                                var error = BlendShapeFrames.MeasureLinearError(root, skin, skin.sharedMesh, index,
+                                    Mathf.Clamp(shape.SampledWeight, 0f, BlendShapeFrames.FullWeight), 0f);
+                                if (error.Visible)
+                                    failure = Localizer.Format("expression.custom.curved_morph", shape.Shape,
+                                        (error.Meters * 1000f).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture));
+                            }
                         }
                         if (failure != null)
                         {

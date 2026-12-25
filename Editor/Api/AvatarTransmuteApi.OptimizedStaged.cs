@@ -68,7 +68,7 @@ namespace AvatarTransmute
                         ? AvatarOptimizationMethod.Legacy : requestedMethod;
                     prepared = PrepareConditionalNdmf(avatar, combinedOptimization.ndmfPcPlatform,
                         options.autoBakeModularAvatar, options.materialRules, progress.CancellationToken,
-                        prepareMethod, suppressAdoDuringNdmf: true);
+                        prepareMethod, suppressAdoDuringNdmf: true, outfitOptions: options);
                     yield return VrmExportStep.Work;
                     var effectiveOptions = ForPreparedInput(avatar, prepared, options);
                     if (prepared.temporary)
@@ -89,7 +89,8 @@ namespace AvatarTransmute
                     combinedAppearance = new AvatarReport();
                     combinedInputs = new List<GameObject>();
                     var optimizationInput = PrepareCombinedOptimizationInput(prepared.input,
-                        effectiveOptions, combinedRepair, combinedAppearance, combinedInputs);
+                        effectiveOptions, combinedRepair, combinedAppearance, combinedInputs,
+                        prepared.outfitApplication?.applied);
                     yield return VrmExportStep.Work;
 
                     var optimize = RunCombinedOptimization(optimizationInput,

@@ -73,7 +73,7 @@ namespace AvatarTransmute
             this.material = material;
         }
 
-        public string ShaderName => material && material.shader ? material.shader.name : string.Empty;
+        public string ShaderName => LilShaderIdentity.NameOf(material);
         public string RenderType => material ? material.GetTag("RenderType", false, string.Empty) : string.Empty;
         public bool HasProperty(string name) => material && !string.IsNullOrEmpty(name) && material.HasProperty(name);
         public float GetFloat(string name) => material.GetFloat(name);
@@ -91,7 +91,7 @@ namespace AvatarTransmute
         {
             if (!material || !material.shader)
                 return ExtendedShaderFamily.None;
-            return DetectFamily(material.shader.name);
+            return DetectFamily(LilShaderIdentity.NameOf(material));
         }
 
         internal static ExtendedShaderFamily DetectFamily(string shaderName)

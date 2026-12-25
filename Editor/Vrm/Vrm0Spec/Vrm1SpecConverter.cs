@@ -33,6 +33,92 @@ namespace AvatarTransmute.Vrm.Vrm0Spec
         }
     }
 
+    internal enum SimColliderShape { Sphere, Capsule, InsideSphere, InsideCapsule, Plane }
+
+    /// <summary>A VRM 1.0 collider in rest world space, in the shape the runtime resolves.</summary>
+    internal readonly struct SimCollider
+    {
+        public readonly SimColliderShape shape;
+        public readonly SimFrame frame;
+        /// <summary>Center, capsule start or plane point.</summary>
+        public readonly Vector3 point;
+        /// <summary>Capsule end; unit normal of a plane.</summary>
+        public readonly Vector3 end;
+        public readonly float radius;
+
+        public SimCollider(SimColliderShape shape, SimFrame frame, Vector3 point, Vector3 end, float radius)
+        {
+            this.shape = shape;
+            this.frame = frame;
+            this.point = point;
+            this.end = end;
+            this.radius = radius;
+        }
+
+        public static SimCollider Sphere(SimFrame frame, Vector3 center, float radius) =>
+            new SimCollider(SimColliderShape.Sphere, frame, center, center, radius);
+
+        /// <summary>The same collider moved by its frame.</summary>
+        public SimCollider At(SimPose pose) => new SimCollider(shape, frame, pose.TransformPoint(point),
+            shape == SimColliderShape.Plane ? pose.rotation * end : shape == SimColliderShape.Sphere ? point : pose.TransformPoint(end), radius);
+
+        private static Vector3 Nearest(Vector3 a, Vector3 b, Vector3 p)
+        {
+            var axis = b - a;
+            float squared = axis.sqrMagnitude;
+            return squared > 0f ? a + axis * Mathf.Clamp01(Vector3.Dot(p - a, axis) / squared) : a;
+        }
+
+        /// <summary>UniVRM's response of a posed collider: an outer shape pushes to its surface and keeps the
+        /// bone length, an inner shape or a plane only moves the tail. Returns false without contact.</summary>
+        public bool Resolve(Vector3 head, float length, float hitRadius, ref Vector3 tail)
+        {
+            switch (shape)
+            {
+                case SimColliderShape.Sphere:
+                case SimColliderShape.Capsule:
+                {
+                    // the runtime projects the joint's head, not its tail, on the capsule axis
+                    var center = shape == SimColliderShape.Sphere ? point : Nearest(point, end, head);
+                    float r = hitRadius + radius;
+                    if (!((tail - center).sqrMagnitude <= r * r)) return false;
+                    var normal = (tail - center).normalized;
+                    var pushed = center + normal * r;
+                    tail = head + (pushed - head).normalized * length;
+                    return true;
+                }
+                case SimColliderShape.Plane:
+                {
+                    float distance = Vector3.Dot(tail - point, end) - hitRadius;
+                    if (!(distance < 0f)) return false;
+                    tail -= end * distance;
+                    return true;
+                }
+                default:
+                {
+                    var delta = tail - (shape == SimColliderShape.InsideSphere ? point : Nearest(point, end, tail));
+                    float distance = radius - hitRadius - delta.magnitude;
+                    if (!(distance < 0f)) return false;
+                    tail += delta.normalized * distance;
+                    return true;
+                }
+            }
+        }
+
+        /// <summary>Depth of a sphere of <paramref name="hitRadius"/> at <paramref name="p"/> in the true shape.</summary>
+        public float Depth(Vector3 p, float hitRadius)
+        {
+            switch (shape)
+            {
+                case SimColliderShape.Plane: return hitRadius - Vector3.Dot(p - point, end);
+                case SimColliderShape.Sphere: return hitRadius + radius - Vector3.Distance(p, point);
+                case SimColliderShape.Capsule: return hitRadius + radius - Vector3.Distance(p, Nearest(point, end, p));
+                case SimColliderShape.InsideSphere: return hitRadius - radius + Vector3.Distance(p, point);
+                default: return hitRadius - radius + Vector3.Distance(p, Nearest(point, end, p));
+            }
+        }
+    }
+
     /// <summary>
     /// Transform-free re-implementation of UniVRM 1.0 <c>UpdateFastSpringBoneJob</c> for one linear
     /// chain: the VRM 0.x Verlet step with per-joint coefficients, then VRMC_springBone_limit after the
@@ -40,13 +126,25 @@ namespace AvatarTransmute.Vrm.Vrm0Spec
     /// </summary>
     internal static class Vrm1SpringSimulator
     {
+        /// <summary>Called once per frame; the arrays are scratch buffers valid only during the call.
+        /// <c>rotations[i]</c> is joint i's simulated world rotation relative to its rest rotation.</summary>
+        internal delegate void FrameVisitor(int frame, SimPose parentPose, Vector3[] tails, Quaternion[] rotations);
+
         internal static SimTrajectory Run(SimChain chain, SimMotion motion, Vrm1SpringParams p,
-            IList<SimSphere> colliders = null, IList<Vector3> initialTails = null, IList<float> hitRadius = null)
+            IList<SimCollider> colliders = null, IList<Vector3> initialTails = null, IList<float> hitRadius = null)
+        {
+            var trajectory = new SimTrajectory { tails = new Vector3[motion.FrameCount][] };
+            ForEachFrame(chain, motion, p, colliders, initialTails, hitRadius,
+                (f, parentPose, tails, rotations) => trajectory.tails[f] = (Vector3[])tails.Clone());
+            return trajectory;
+        }
+
+        internal static void ForEachFrame(SimChain chain, SimMotion motion, Vrm1SpringParams p,
+            IList<SimCollider> colliders, IList<Vector3> initialTails, IList<float> hitRadius, FrameVisitor visit)
         {
             if (chain == null || chain.Count == 0) throw new ArgumentException("empty chain", nameof(chain));
             int n = chain.Count;
             int frames = motion.FrameCount;
-            float dt = motion.deltaTime;
             var axis = new Vector3[n];
             var length = new float[n];
             var restOffset = new Vector3[n];
@@ -57,6 +155,8 @@ namespace AvatarTransmute.Vrm.Vrm0Spec
                 axis[i] = length[i] > 1e-9f ? c / length[i] : Vector3.up;
                 if (i > 0) restOffset[i] = chain.joints[i] - chain.joints[i - 1];
             }
+            // Positions live in world space for a World center: its pose is the identity.
+            bool moving = p.center != SimFrame.World;
             var rotation = new Quaternion[n];
             var current = new Vector3[n];
             var previous = new Vector3[n];
@@ -67,53 +167,51 @@ namespace AvatarTransmute.Vrm.Vrm0Spec
                 current[i] = startCenter.InverseTransformPoint(initialTails != null ? initialTails[i] : chain.Tail(i));
                 previous[i] = current[i];
             }
-            var trajectory = new SimTrajectory { tails = new Vector3[frames][] };
             var head = new Vector3[n];
-            var colliderWorld = colliders != null ? new Vector3[colliders.Count] : null;
+            var tails = new Vector3[n];
+            int colliderCount = colliders != null ? colliders.Count : 0;
+            var colliderWorld = new SimCollider[colliderCount];
             var gravity = p.gravityDir.sqrMagnitude > 1e-12f ? p.gravityDir.normalized : Vector3.down;
             for (int f = 0; f < frames; f++)
             {
+                float dt = motion.DeltaTimeAt(f);
                 var parentPose = motion.Parent(f);
-                var centerPose = motion.FramePose(p.center, f);
-                if (colliders != null)
-                    for (int c = 0; c < colliders.Count; c++)
-                        colliderWorld[c] = motion.FramePose(colliders[c].frame, f).TransformPoint(colliders[c].restCenter);
+                var centerPose = SimPose.Identity;
+                var centerInverse = Quaternion.identity;
+                if (moving)
+                {
+                    centerPose = motion.FramePose(p.center, f);
+                    centerInverse = Quaternion.Inverse(centerPose.rotation);
+                }
+                for (int c = 0; c < colliderCount; c++)
+                    colliderWorld[c] = colliders[c].At(motion.FramePose(colliders[c].frame, f));
                 for (int i = 0; i < n; i++)
                 {
                     Quaternion parentRotation = i == 0 ? parentPose.rotation : rotation[i - 1];
                     head[i] = i == 0 ? parentPose.TransformPoint(chain.joints[0]) : head[i - 1] + rotation[i - 1] * restOffset[i];
-                    Vector3 cur = centerPose.TransformPoint(current[i]);
-                    Vector3 prev = centerPose.TransformPoint(previous[i]);
+                    Vector3 cur = moving ? centerPose.TransformPoint(current[i]) : current[i];
+                    Vector3 prev = moving ? centerPose.TransformPoint(previous[i]) : previous[i];
+                    var restDirection = parentRotation * axis[i];
                     Vector3 next = cur + (cur - prev) * (1f - p.drag[i])
-                                   + parentRotation * axis[i] * (p.stiffness[i] * dt)
+                                   + restDirection * (p.stiffness[i] * dt)
                                    + gravity * (p.gravityPower[i] * dt);
                     next = head[i] + (next - head[i]).normalized * length[i];
                     var limit = p.limits != null && i < p.limits.Length ? p.limits[i] : default;
                     next = ApplyLimit(limit, parentRotation, head[i], next, length[i]);
-                    if (colliders != null)
+                    if (colliderCount > 0)
                     {
                         float own = hitRadius != null && i < hitRadius.Count ? hitRadius[i] : 0f;
-                        for (int c = 0; c < colliders.Count; c++)
-                        {
-                            float r = own + colliders[c].radius;
-                            if ((next - colliderWorld[c]).sqrMagnitude <= r * r)
-                            {
-                                var normal = (next - colliderWorld[c]).normalized;
-                                var pushed = colliderWorld[c] + normal * r;
-                                next = head[i] + (pushed - head[i]).normalized * length[i];
+                        for (int c = 0; c < colliderCount; c++)
+                            if (colliderWorld[c].Resolve(head[i], length[i], own, ref next))
                                 next = ApplyLimit(limit, parentRotation, head[i], next, length[i]);
-                            }
-                        }
                     }
-                    previous[i] = centerPose.InverseTransformPoint(cur);
-                    current[i] = centerPose.InverseTransformPoint(next);
-                    rotation[i] = Quaternion.FromToRotation(parentRotation * axis[i], next - head[i]) * parentRotation;
+                    previous[i] = moving ? centerInverse * (cur - centerPose.position) : cur;
+                    current[i] = moving ? centerInverse * (next - centerPose.position) : next;
+                    rotation[i] = Quaternion.FromToRotation(restDirection, next - head[i]) * parentRotation;
                 }
-                var record = new Vector3[n];
-                for (int i = 0; i < n; i++) record[i] = head[i] + rotation[i] * (axis[i] * length[i]);
-                trajectory.tails[f] = record;
+                for (int i = 0; i < n; i++) tails[i] = head[i] + rotation[i] * (axis[i] * length[i]);
+                visit(f, parentPose, tails, rotation);
             }
-            return trajectory;
         }
 
         /// <summary>UniGLTF.SpringBoneJobs.Anglelimit.Apply with the parent delta rotation of the simulation.</summary>
@@ -174,6 +272,23 @@ namespace AvatarTransmute.Vrm.Vrm0Spec
         public int evaluations;
         /// <summary>True when <see cref="SpringLocomotionGuard"/> changed the fitted result.</summary>
         public bool locomotionGuarded;
+        /// <summary>The fitted excitations with their reference (captured ones in Ultra).</summary>
+        internal Vrm1SpecFit.Problem problem;
+
+        /// <summary>The QA metrics of other settings for the same chain, e.g. the ones finally written.</summary>
+        internal void Measure(Vrm1SpringParams p)
+        {
+            loss = Vrm1SpecFit.LossWith(problem, m => Vrm1SpringSimulator.Run(problem.chain, m, p),
+                out trajectoryRmse, out equilibriumErrorDegrees, out maxLimitViolationDegrees, p.center);
+            parameters = p;
+        }
+
+        /// <summary>Trajectory error with the same channel weights for every center, so that centers compare.</summary>
+        internal float ReferenceError(Vrm1SpringParams p)
+        {
+            Vrm1SpecFit.LossWith(problem, m => Vrm1SpringSimulator.Run(problem.chain, m, p), out float rmse, out _, out _, SimFrame.Parent);
+            return rmse;
+        }
     }
 
     /// <summary>
@@ -314,10 +429,9 @@ namespace AvatarTransmute.Vrm.Vrm0Spec
             best = SpringLocomotionGuard.ApplyToVrm1(chain, source, best, analytic, effectiveLength, problem.bistable, Refit, out bool guarded);
             var solution = new Vrm1SpecSolution
             {
-                parameters = best, uniformLoss = uniformLoss, evaluations = evaluations, locomotionGuarded = guarded
+                problem = problem, uniformLoss = uniformLoss, evaluations = evaluations, locomotionGuarded = guarded
             };
-            solution.loss = Vrm1SpecFit.LossWith(problem, m => Vrm1SpringSimulator.Run(chain, m, best),
-                out solution.trajectoryRmse, out solution.equilibriumErrorDegrees, out solution.maxLimitViolationDegrees, best.center);
+            solution.Measure(best);
             return solution;
         }
     }

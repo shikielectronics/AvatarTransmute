@@ -1140,3 +1140,156 @@
     color: var(--shiki-color-fg-subtle);
     font-size: 10px;
 }
+
+/* MA outfits card above the EX menu card. Rows wrap instead of overflowing narrow columns. */
+.at-next__ma-outfits { flex-shrink: 0; margin-bottom: var(--shiki-space-2); }
+.at-next .at-next__ma-outfits-card { margin-bottom: 0; }
+.at-next__ma-outfits-body { flex-direction: column; }
+.at-next__ma-outfits-rows { max-height: 200px; }
+.at-next__ma-outfit-row {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 0;
+    border-top-width: 1px;
+    border-top-color: var(--shiki-color-border);
+}
+.at-next__ma-outfit-info {
+    flex-direction: column;
+    flex-grow: 1;
+    flex-shrink: 1;
+    flex-basis: 60px;
+    min-width: 0;
+}
+.at-next__ma-outfit-name-row {
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+}
+.at-next__ma-outfit-name {
+    font-size: 13px;
+    color: var(--shiki-color-fg);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    flex-shrink: 1;
+    min-width: 0;
+}
+.at-next__ma-outfit-detail {
+    font-size: 11px;
+    color: var(--shiki-color-fg-muted);
+    white-space: normal;
+}
+.at-next__ma-outfit-warning {
+    font-size: 11px;
+    color: var(--shiki-color-warning);
+    white-space: normal;
+}
+.at-next__ma-outfit-badge, .at-next__ma-outfit-remove { flex-shrink: 0; }
+.at-next__ma-outfits .shiki-switch { flex-shrink: 0; }
+.at-next__ma-outfits-add { flex-direction: column; margin-top: 6px; }
+.at-next__ma-outfits-add-only .at-next__ma-outfits-add { margin-top: 0; }
+.at-next__ma-outfits-field { min-width: 0; max-width: 100%; margin-top: 2px; }
+.at-next__ma-outfits-drop-target { border-color: var(--shiki-color-accent); }
+.at-next__ma-outfits-body-section {
+    flex-direction: column;
+    margin-top: 8px;
+    padding-top: 8px;
+    border-top-width: 1px;
+    border-top-color: var(--shiki-color-border);
+}
+.at-next__ma-outfits-body-rows { max-height: 140px; }
+.at-next__ma-outfit-section-title {
+    font-size: 12px;
+    color: var(--shiki-color-fg);
+    -unity-font-style: bold;
+}
+
+/* Light/dark palette for the outfit prefab picker (the editor default ObjectField stays dark). */
+.at-next .at-next__ma-outfits-field { color: var(--shiki-color-fg); font-size: var(--shiki-font-size-3); }
+.at-next .at-next__ma-outfits-field > .unity-base-field__label {
+    color: var(--shiki-color-fg-muted);
+    font-size: var(--shiki-font-size-2);
+}
+.at-next .at-next__ma-outfits-field > .unity-base-field__input {
+    min-height: var(--shiki-control-field);
+    border-width: 1px;
+    border-color: var(--shiki-color-input-border);
+    border-radius: var(--shiki-radius-field);
+    background-color: var(--shiki-color-surface-2);
+    color: var(--shiki-color-fg);
+    background-image: none;
+}
+.at-next .at-next__ma-outfits-field .unity-object-field__input,
+.at-next .at-next__ma-outfits-field .unity-object-field-display {
+    background-color: transparent;
+    color: var(--shiki-color-fg);
+    border-width: 0;
+}
+.at-next .at-next__ma-outfits-field .unity-object-field-display__label,
+.at-next .at-next__ma-outfits-field .unity-object-field-display__icon,
+.at-next .at-next__ma-outfits-field .unity-object-field__selector {
+    color: var(--shiki-color-fg);
+    background-color: transparent;
+}
+.at-next .at-next__ma-outfits-field:hover > .unity-base-field__input { border-color: var(--shiki-color-fg-subtle); }
+
+/* MA outfit finalize guidance: button sits beside the message and wraps under it when narrow. */
+.at-next__ma-finalize-notice { flex-direction: column; margin-bottom: 8px; }
+.at-next__ma-finalize-notice .shiki-alert { margin-top: 0; margin-bottom: 4px; }
+.at-next__finalize-row {
+    flex-direction: row;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 4px 0;
+}
+.at-next__finalize-row > Label { flex-grow: 1; flex-shrink: 1; min-width: 0; }
+.at-next__ma-finalize-button { flex-shrink: 0; }
+.at-next__ma-finalize-error {
+    color: var(--shiki-color-danger);
+    font-size: 11px;
+    white-space: normal;
+    margin: 2px 0 0 0;
+    padding: 0;
+}
+.at-next .at-next__ma-finalize-success { margin-top: 0; margin-bottom: 8px; }
+.at-next .at-next__alert-actions { flex-wrap: wrap; gap: 6px; }
+.at-next .at-next__report-actions {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+}
+.at-next .at-next__report-actions > .shiki-button { margin: 0; }
+.at-next .at-next__finalize-alert { flex-wrap: wrap; }
+.at-next .at-next__finalize-alert .shiki-alert__action {
+    flex-wrap: wrap;
+    gap: 6px;
+    max-width: 100%;
+}
+.at-next__check-actions {
+    flex-direction: row;
+    align-items: center;
+    flex-shrink: 0;
+    margin-left: 8px;
+    gap: 6px;
+}
+.at-next__check-actions > .at-next__check-action { margin-left: 0; }
+.at-next--narrow .at-next__finalize-alert .shiki-alert__action,
+.at-next--tiny .at-next__finalize-alert .shiki-alert__action {
+    flex-basis: 100%;
+    margin-left: 24px;
+    margin-top: 6px;
+}
+.at-next--narrow .at-next__finalize-row { flex-direction: column; align-items: flex-start; }
+.at-next--narrow .at-next__check { flex-wrap: wrap; }
+.at-next--narrow .at-next__check-actions {
+    flex-basis: 100%;
+    margin-left: 30px;
+    margin-top: 6px;
+    flex-wrap: wrap;
+}
+.at-next--tiny .at-next__check-actions { margin-left: 0; flex-basis: 100%; }

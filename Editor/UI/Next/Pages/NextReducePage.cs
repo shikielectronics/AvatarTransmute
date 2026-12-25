@@ -81,11 +81,18 @@ namespace AvatarTransmute
 
                 var head = Box("at-next__conversion-head");
                 Heading(head, T("reduce"), T("desc_reduce"));
+                bool blockedByOutfits = session.OptimizeCopyRequiresFinalize;
                 var create = Button("reduce_create", generate, ShikiButtonVariant.Primary);
                 create.name = "next-reduce-create";
-                create.SetEnabled(session.Avatar != null);
+                create.SetEnabled(session.Avatar != null && !blockedByOutfits);
                 head.Add(create);
                 settings.Add(head);
+                if (blockedByOutfits)
+                {
+                    var guidance = NextMaFinalizeUi.BuildGuidance(session, "optimize_copy_ma_outfits_required", null,
+                        "next-reduce-ma-finalize-guidance", null, refresh, "next-reduce-ma-finalize-button");
+                    if (guidance != null) settings.Add(guidance);
+                }
 
                 var card = Surface();
                 card.AddToClassList("at-next__form");

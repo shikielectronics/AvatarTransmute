@@ -41,6 +41,11 @@ namespace AvatarTransmute
             var head = Box("at-next__conversion-head");
             Heading(head, T("physics"), T("desc_physics"));
             settings.Add(head);
+            settings.Add(NextMaFinalizeUi.CreateSuccessBanner(session, "next-physics-ma-finalize-success"));
+            var guidance = NextMaFinalizeUi.BuildGuidance(session, "ma_finalize_hint_physics",
+                "ma_finalize_hint_physics_optional", "next-physics-ma-finalize", null, null,
+                "next-physics-ma-finalize-button");
+            if (guidance != null) settings.Add(guidance);
             var options = session.PageOptions;
             var settingsCard = Surface();
             settingsCard.AddToClassList("at-next__form");

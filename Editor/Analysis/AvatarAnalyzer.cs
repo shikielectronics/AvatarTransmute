@@ -89,7 +89,7 @@ namespace AvatarTransmute
                              name.Contains("ModularAvatar"))
                         r.Add(Severity.Warning, "BUILD_PROCESSOR",
                               AvatarIds.Label(root.transform, t),
-                              "Modular Avatarの未処理設定があります。解析では一時NDMFコピーを使用し、軽量化・VRM出力では先にNDMFコピーを作成してください。");
+                              "MA衣装を反映してください。解析では一時コピーを使用し、軽量化・VRM出力では確定コピーから行ってください。");
                 }
             if (includeSkinBindings)
                 SkinBindingDiagnostics.Capture(root, r);

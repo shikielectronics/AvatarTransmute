@@ -118,23 +118,6 @@ namespace AvatarTransmute
             return value;
         }
 
-        internal static void ResetObjectReferences(OptimizationOptions optimization, VrmExportOptions exportOptions)
-        {
-            // Global choices are transferable; sibling-index references are not when a build changes hierarchy.
-            optimization.meshRules.Clear();
-            optimization.decimateRendererIds.Clear();
-            optimization.decimateDisabledRendererIds.Clear();
-            optimization.decimateLockedRendererIds.Clear();
-            optimization.decimateAutoManagedRendererIds.Clear();
-            optimization.excludedObjectIds.Clear();
-            optimization.disabledPhysBoneIds.Clear();
-            optimization.selectedBoneMergePaths?.Clear();
-            exportOptions.expressions.Clear(); exportOptions.expressionMaterials.Clear();
-            exportOptions.blendShapeBakeRules.Clear();
-            exportOptions.springCollisions.Clear(); exportOptions.manualSprings.Clear();
-            exportOptions.manualMaterialMergeGroups.Clear(); exportOptions.materialMergeAutoExclusions.Clear();
-        }
-
         internal static void Normalize(OptimizationOptions optimization, VrmExportOptions exportOptions)
         {
             if (optimization == null || exportOptions == null) return;
@@ -201,6 +184,10 @@ namespace AvatarTransmute
                 if (string.IsNullOrWhiteSpace(group.name)) group.name = "手動グループ";
             }
             if (exportOptions.materialMergeAutoExclusions == null) exportOptions.materialMergeAutoExclusions = new System.Collections.Generic.List<MaterialMergeAutoExclusion>();
+            if (exportOptions.maOutfitSelections == null) exportOptions.maOutfitSelections = new System.Collections.Generic.List<ModularAvatarOutfitSetting>();
+            if (exportOptions.maOutfitPrefabs == null) exportOptions.maOutfitPrefabs = new System.Collections.Generic.List<ModularAvatarOutfitPrefabSetting>();
+            if (exportOptions.maOutfitFinalStates == null) exportOptions.maOutfitFinalStates = new System.Collections.Generic.List<ModularAvatarOutfitFinalState>();
+            exportOptions.maOutfitFinalStates.RemoveAll(state => state == null);
             foreach (var exclusion in exportOptions.materialMergeAutoExclusions.Where(e => e != null))
             {
                 if (exclusion.subMeshes == null) exclusion.subMeshes = new System.Collections.Generic.List<int>();

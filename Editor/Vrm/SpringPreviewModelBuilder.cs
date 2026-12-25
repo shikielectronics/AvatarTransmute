@@ -113,6 +113,8 @@ namespace AvatarTransmute.Vrm
                 glb.Nodes.Add(VrmExporter.CreateNode(stagedAvatarRoot.transform, transforms[i], ids, parentOverrides));
 
             var vrmStub = BuildHumanoidStub(stagedAvatarRoot, ids);
+            // Both conversions judge body rotations about the hips they read from here, as in the export.
+            glb.Json["extensions"] = new JObject { ["VRMC_vrm"] = vrmStub };
             JObject springs = PhysBoneAdapter.Write(stagedAvatarRoot, ids, glb.Nodes, workingOptions, report);
             springs = ImportedVrmAdapter.MergeSprings(stagedAvatarRoot, ids, springs, workingOptions, report);
 
@@ -122,12 +124,15 @@ namespace AvatarTransmute.Vrm
             // Normal/Ultra (both VRM versions) fit gravity against the unbent rest pose, exactly like the export.
             if (isVrm0)
             {
+                // Walking forward is the other way round for the -Z front of the exported file.
+                nodeToTransform[glb.Nodes.Count] = stagedAvatarRoot.transform;
+                glb.Nodes.Add(Vrm0Compatibility.FacingWrapper(new JArray(0)));
                 var secondaryAnimation = Vrm0Compatibility.SecondaryAnimation(glb, springs, workingOptions, report);
                 PopulateFromVrm0(model, secondaryAnimation, glb.Nodes, nodeToTransform);
             }
             else
             {
-                Vrm.Vrm0Spec.Vrm1SpecSprings.Apply(glb.Nodes, springs, workingOptions, report);
+                Vrm.Vrm0Spec.Vrm1SpecSprings.Apply(glb.Nodes, springs, workingOptions, report, vrmStub["humanoid"]);
                 StableSpringConversion.FinalizeVrm1SpringColliders(glb.Nodes, springs, report);
                 PopulateFromVrm1(model, springs, glb.Nodes, nodeToTransform);
             }

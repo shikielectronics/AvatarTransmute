@@ -40,6 +40,7 @@ namespace AvatarTransmute
             return Vector3.right;
         }
 
+        /// <summary>Adds the shapes at their current weights to the base mesh.</summary>
         internal static BlendShapeBakedGeometry Bake(SkinnedMeshRenderer skin, Mesh mesh, IEnumerable<int> shapeIndices)
         {
             if (!skin || !mesh) throw new ArgumentNullException();
@@ -51,17 +52,13 @@ namespace AvatarTransmute
 
             foreach (int shape in shapeIndices ?? Enumerable.Empty<int>())
             {
-                if (!BlendShapeUsage.CanBake(mesh, shape)) continue;
-                float factor = skin.GetBlendShapeWeight(shape) / mesh.GetBlendShapeFrameWeight(shape, 0);
-                var dv = new Vector3[mesh.vertexCount];
-                var dn = new Vector3[mesh.vertexCount];
-                var dt = new Vector3[mesh.vertexCount];
-                mesh.GetBlendShapeFrameVertices(shape, 0, dv, dn, dt);
+                if (!BlendShapeFrames.CanExport(mesh, shape)) continue;
+                var delta = BlendShapeFrames.At(mesh, shape, skin.GetBlendShapeWeight(shape));
                 for (int i = 0; i < mesh.vertexCount; i++)
                 {
-                    positions[i] += dv[i] * factor;
-                    if (normalDelta != null) normalDelta[i] += dn[i] * factor;
-                    if (tangentDelta != null) tangentDelta[i] += dt[i] * factor;
+                    positions[i] += delta.positions[i];
+                    if (normalDelta != null) normalDelta[i] += delta.normals[i];
+                    if (tangentDelta != null) tangentDelta[i] += delta.tangents[i];
                 }
             }
 

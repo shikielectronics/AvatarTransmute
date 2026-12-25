@@ -20,13 +20,19 @@ namespace AvatarTransmute
             IEnumerable<VrcParameterOverride> parameterOverrides) =>
             Prepare(input, enabled, report, parameterOverrides, false);
 
+        internal static GameObject PrepareWithOptions(GameObject input, bool enabled, AvatarReport report,
+            VrmExportOptions options, bool isolateForPreview = false,
+            IList<ModularAvatarOutfits.AppliedState> appliedOutfits = null) =>
+            Prepare(input, enabled, report, options?.parameterOverrides, isolateForPreview, appliedOutfits, options);
+
         /// <summary>
         /// Prepares the VRC initial-state copy. The overload with <paramref name="isolateForPreview"/>
         /// is for the preview route only: the copy must not become part of a user scene save while a
         /// build spans several editor updates. Production callers keep the existing behaviour.
         /// </summary>
         internal static GameObject Prepare(GameObject input, bool enabled, AvatarReport report,
-            IEnumerable<VrcParameterOverride> parameterOverrides, bool isolateForPreview)
+            IEnumerable<VrcParameterOverride> parameterOverrides, bool isolateForPreview,
+            IList<ModularAvatarOutfits.AppliedState> appliedOutfits = null, VrmExportOptions outfitOptions = null)
         {
             if (!enabled || !input) return input;
             var descriptor = input.GetComponents<Component>().FirstOrDefault(c => c && c.GetType().Name == "VRCAvatarDescriptor");
@@ -83,18 +89,28 @@ namespace AvatarTransmute
             try
             {
                 copy.name = input.name;
+                var displaySnapshot = ModularAvatarOutfits.CapturePreFxDisplay(copy, outfitOptions, appliedOutfits, input);
                 Apply(copy, controller, defaults, overrides, report);
+                ApplyOutfitPriority(copy, report, displaySnapshot);
                 if (isolateForPreview) MarkNotSaved(copy);
                 return copy;
             }
             catch { UnityEngine.Object.DestroyImmediate(copy); throw; }
         }
 
+        // An explicit MA outfit choice outranks the EX menu's sampled initial visibility.
+        private static void ApplyOutfitPriority(GameObject copy, AvatarReport report,
+            ModularAvatarOutfits.PreFxDisplaySnapshot displaySnapshot)
+        {
+            if (!copy) return;
+            ModularAvatarOutfits.ApplyDisplayAfterFx(copy, report, displaySnapshot);
+        }
+
         /// <summary>
         /// Marks the whole copy hierarchy as non-serialisable so saving the source scene during a
         /// multi-frame preview cannot persist the copy. The owner still destroys it explicitly.
         /// </summary>
-        private static void MarkNotSaved(GameObject root)
+        internal static void MarkNotSaved(GameObject root)
         {
             foreach (var transform in root.GetComponentsInChildren<Transform>(true))
             {

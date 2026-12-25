@@ -98,6 +98,7 @@ namespace AvatarTransmute
             session.ExportCompleted += OnExportCompleted;
             session.OptimizationChanged += OnOptimizationChanged;
             session.PreviewSnapshotUpdated += OnPreviewSnapshotUpdated;
+            session.FinalizeCopyStateChanged += OnFinalizeCopyStateChanged;
         }
 
         private void UnsubscribeSession()
@@ -107,6 +108,31 @@ namespace AvatarTransmute
             session.ExportCompleted -= OnExportCompleted;
             session.OptimizationChanged -= OnOptimizationChanged;
             session.PreviewSnapshotUpdated -= OnPreviewSnapshotUpdated;
+            session.FinalizeCopyStateChanged -= OnFinalizeCopyStateChanged;
+        }
+
+        private void OnFinalizeCopyStateChanged()
+        {
+            if (session == null || shell == null || session.FinalizeCopyRunning) return;
+            if (!string.IsNullOrEmpty(session.FinalizeCopyError))
+            {
+                RefreshPage();
+                ShowFinalizeToast(ShikiToastVariant.Error, session.FinalizeCopyError);
+                return;
+            }
+            if (string.IsNullOrEmpty(session.FinalizeCopyNotice)) return;
+            lastOutput = null;
+            RefreshAvatar();
+            ShowFinalizeToast(ShikiToastVariant.Success, session.FinalizeCopyNotice);
+        }
+
+        private void ShowFinalizeToast(ShikiToastVariant variant, string message)
+        {
+            if (shell == null) return;
+            var title = variant == ShikiToastVariant.Success
+                ? T("ma_finalize_switched_title")
+                : T("ma_finalize_failed_title");
+            shell.Toasts.Show(new ShikiToast(variant, title, message));
         }
 
         private void OnPreviewSnapshotUpdated()
@@ -134,6 +160,7 @@ namespace AvatarTransmute
             paletteRunner = null;
             paletteRunnerKey = null;
             session?.ClearOptimizationPageState();
+            session?.CancelFinalizeCopyReservation();
             UnsubscribeSession();
             if (initialized && session != null) session.FlushPreviewSettings();
             session?.DisposePreviewWork();
@@ -1014,9 +1041,8 @@ namespace AvatarTransmute
 
         private void CreateFinalCopy()
         {
-            if (!session.Avatar) return;
+            if (!session.Avatar || session.FinalizeCopyRunning) return;
             session.BakeModularAvatarCopy();
-            RefreshAvatar();
         }
 
         private void RefreshPage()

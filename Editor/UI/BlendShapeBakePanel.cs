@@ -39,7 +39,7 @@ namespace AvatarTransmute
                         if (!expression && supported && next != value) SetRule(options, id, shape, next);
                     }
                     if (expression) EditorGUILayout.LabelField(Localizer.Get("bake.expression"), EditorStyles.wordWrappedMiniLabel);
-                    else if (!supported) EditorGUILayout.LabelField(Localizer.Get("bake.unsupported"), EditorStyles.wordWrappedMiniLabel);
+                    else if (!supported) EditorGUILayout.LabelField(Localizer.Get(BlendShapeFrames.CanExport(mesh, index) ? "bake.multi_frame" : "bake.unsupported"), EditorStyles.wordWrappedMiniLabel);
                     EditorGUILayout.EndVertical();
                 }
             }

@@ -18,6 +18,7 @@ namespace AvatarTransmute
             Action<NextPage> openAdvancedPage)
         {
             Heading(root, T("report"), T("desc_report"));
+            root.Add(NextMaFinalizeUi.CreateSuccessBanner(session));
             var card = new ShikiCard(string.Empty);
             card.Header.style.display = DisplayStyle.None;
             card.AddToClassList("at-next__report");
@@ -33,6 +34,7 @@ namespace AvatarTransmute
             save.AddToClassList("at-next__save-json");
             save.SetEnabled(session.Report != null);
             toolbar.Add(save);
+            card.Body.Add(NextMaFinalizeUi.CreateErrorLabel(session, "next-report-finalize-error"));
             var list = Box("at-next__findings");
             card.Body.Add(list);
             var findings = session.Report?.findings.Where(f => f != null).OrderByDescending(f => f.severity).ToArray()
@@ -67,7 +69,17 @@ namespace AvatarTransmute
             void Render()
             {
                 list.Clear();
-                var filtered = findings.Where(f => visible.Contains(f.severity) &&
+                // The cluster target advisory must stay readable even while info findings are filtered out.
+                foreach (var pinned in findings.Where(f => f != null && f.code == "CLUSTER_GENERAL_LIMIT"))
+                {
+                    list.Add(new ShikiAlert(ShikiAlertVariant.Info, FindingTitle(pinned), pinned.message,
+                        Button("go_to_setting", () => navigate(NextPage.Export)))
+                    {
+                        name = "next-report-cluster-general-limit",
+                        tooltip = pinned.message
+                    });
+                }
+                var filtered = findings.Where(f => visible.Contains(f.severity) && f.code != "CLUSTER_GENERAL_LIMIT" &&
                     (Matches(f.code) || Matches(f.path) || Matches(f.message) ||
                      Matches(FindingTitle(f)))).ToArray();
                 pageIndex = Math.Min(pageIndex, Math.Max(0, (filtered.Length - 1) / PageSize));
@@ -76,13 +88,16 @@ namespace AvatarTransmute
                     list.Add(Text(T(session.Report == null ? "report_empty" : "no_findings"), "at-next__description"));
                     return;
                 }
+                bool hasModularAvatar = NextMaFinalizeUi.HasModularAvatar(session.Avatar, session.PageOptions);
+                bool autoApplies = NextMaFinalizeUi.WillAutoApply(session.Avatar, session.PageOptions);
+                int rowIndex = 0;
                 foreach (var finding in filtered.Skip(pageIndex * PageSize).Take(PageSize))
                 {
                     var destination = FindingPage(finding.code);
                     var variant = finding.severity == Severity.Error ? ShikiAlertVariant.Danger
                         : finding.severity == Severity.Warning ? ShikiAlertVariant.Warning : ShikiAlertVariant.Info;
                     var code = string.IsNullOrWhiteSpace(finding.path) ? finding.code : finding.code + " · " + finding.path;
-                    var action = destination.HasValue ? Button("go_to_setting", () =>
+                    var gotoAction = destination.HasValue ? Button("go_to_setting", () =>
                     {
                         if (IsHumanoidFinding(finding.code)) openAdvancedPage(NextPage.Export);
                         else if (finding.code == "NDMF_BAKE_REQUIRED") openAdvancedPage(NextPage.Overview);
@@ -90,8 +105,27 @@ namespace AvatarTransmute
                             finding.code == "TEXTURE_SIZE") openAdvancedPage(NextPage.Export);
                         else navigate(destination.Value);
                     }) : null;
-                list.Add(new ShikiAlert(variant, FindingTitle(finding), code, action)
-                        { tooltip = finding.message });
+                    bool showFinalize = hasModularAvatar && NextMaFinalizeUi.IsFinalizeFinding(finding.code);
+                    VisualElement action = null;
+                    if (gotoAction != null || showFinalize)
+                    {
+                        var actions = Box("at-next__report-actions");
+                        if (gotoAction != null) actions.Add(gotoAction);
+                        if (showFinalize)
+                        {
+                            actions.Add(NextMaFinalizeUi.CreateButton(session, null, null,
+                                "next-report-finalize-" + rowIndex, ShikiButtonVariant.Secondary, ShikiButtonSize.Sm));
+                        }
+                        action = actions;
+                    }
+                    bool maGuidance = hasModularAvatar && IsMaFinalizeFinding(finding.code);
+                    string title = maGuidance
+                        ? T(autoApplies ? "ma_finalize_optional_short" : "ma_finalize_required")
+                        : FindingTitle(finding);
+                    var alert = new ShikiAlert(variant, title, code, action) { tooltip = finding.message };
+                    if (action != null && showFinalize) alert.AddToClassList("at-next__finalize-alert");
+                    list.Add(alert);
+                    rowIndex++;
                 }
                 if (filtered.Length <= PageSize) return;
                 var pager = Box("at-next__pager");
@@ -108,6 +142,11 @@ namespace AvatarTransmute
             bool Matches(string value) => search.Length == 0 ||
                 value?.IndexOf(search, StringComparison.OrdinalIgnoreCase) >= 0;
         }
+
+        private static bool IsMaFinalizeFinding(string code) =>
+            code == "BUILD_PROCESSOR" || code == "AUTO_PHYSICS_BAKE_REQUIRED" ||
+            code == "OUTFIT_NDMF_REQUIRED" || code == "NDMF_BAKE_REQUIRED" ||
+            code == "CUSTOM_EXPRESSION_MA_UNPROCESSED";
     }
 }
 

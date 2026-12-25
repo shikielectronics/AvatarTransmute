@@ -48,15 +48,15 @@ namespace AvatarTransmute
             {
                 var b = group.First(); var m = group.Key.material;
                 if (!m) continue;
-                int id = writer.Add(m);
+                var ids = writer.OutputIds(m).ToArray();
                 float brightness = (o.materialRules ?? new System.Collections.Generic.List<MaterialConversionRule>())
                     .FirstOrDefault(r => r != null && r.material == m)?.baseBrightness ?? 1;
                 var c = b.color.linear; c.r *= brightness; c.g *= brightness; c.b *= brightness;
-                result.Add(new JObject { ["material"] = id, ["type"] = group.Key.type,
+                foreach (int id in ids) result.Add(new JObject { ["material"] = id, ["type"] = group.Key.type,
                     ["targetValue"] = group.Key.type == "shadeColor" ? new JArray(c.r,c.g,c.b,1f) : new JArray(c.r,c.g,c.b,c.a) });
                 if (o.forceMToon && group.Key.type == "color" &&
                     !bindings.Any(other => other != null && other.preset == preset && other.colorType == "shadeColor" && Resolve(root,other) == m))
-                    result.Add(new JObject { ["material"] = id, ["type"] = "shadeColor", ["targetValue"] = new JArray(c.r,c.g,c.b,1f) });
+                    foreach (int id in ids) result.Add(new JObject { ["material"] = id, ["type"] = "shadeColor", ["targetValue"] = new JArray(c.r,c.g,c.b,1f) });
             }
             return result;
         }

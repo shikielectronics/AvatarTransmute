@@ -246,6 +246,7 @@ namespace AvatarTransmute
                 host.SetActive(false);
                 clone = Object.Instantiate(source, host.transform, false);
                 clone.name = source.name;
+                AvatarRootScale.RestoreForSampling(source, clone);
                 clone.hideFlags = HideFlags.HideAndDontSave;
                 var animator = clone.GetComponent<Animator>();
                 if (!animator) animator = clone.AddComponent<Animator>();

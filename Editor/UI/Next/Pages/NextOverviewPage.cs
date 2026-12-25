@@ -26,6 +26,9 @@ namespace AvatarTransmute
             steps.Add(exportStep);
             root.Add(steps);
             Heading(root, T("overview_title"), T("overview_desc"), T("overview_desc_safety"));
+            root.Add(NextMaFinalizeUi.CreateSuccessBanner(session));
+            root.Add(NextMaFinalizeUi.CreateFailureList(session, "next-overview-finalize-failures"));
+            root.Add(NextMaFinalizeUi.CreateReferenceIssueList(session, "next-overview-finalize-reference-issues"));
 
             if (eligibility != null)
             {
@@ -70,11 +73,21 @@ namespace AvatarTransmute
             methodCard.Body.Add(methodSelect);
             methodCard.Body.Add(Text(T("optimization_method_other_note"), "at-next__conversion-note"));
             root.Add(methodCard);
+            bool hasModularAvatar = NextMaFinalizeUi.HasModularAvatar(session.Avatar, session.PageOptions);
             if (avatar.PendingNdmf)
             {
                 var alertActions = Box("at-next__alert-actions");
-                var createFinalCopyButton = Button("create_final_copy", createFinalCopy, ShikiButtonVariant.Primary);
-                createFinalCopyButton.name = "next-create-final-copy";
+                ShikiButton createFinalCopyButton;
+                if (hasModularAvatar)
+                {
+                    createFinalCopyButton = NextMaFinalizeUi.CreateButton(session, createFinalCopy, null,
+                        "next-create-final-copy", ShikiButtonVariant.Primary);
+                }
+                else
+                {
+                    createFinalCopyButton = new ShikiButton(T("create_final_copy"), ShikiButtonVariant.Primary,
+                        onClick: createFinalCopy) { name = "next-create-final-copy" };
+                }
                 alertActions.Add(createFinalCopyButton);
                 var chooseCopyButton = Button("choose_avatar", chooseAvatar);
                 chooseCopyButton.AddToClassList("at-next__alert-action--offset");
@@ -82,9 +95,11 @@ namespace AvatarTransmute
                 standaloneAlert = new ShikiAlert(ShikiAlertVariant.Warning,
                     Localizer.Get("ui.window.preview_requires_final_copy"), null,
                     alertActions) { name = "next-standalone-copy-required" };
+                standaloneAlert.AddToClassList("at-next__finalize-alert");
                 standaloneAlert.style.display = currentMethod == AvatarOptimizationMethod.StandaloneAdo
                     ? DisplayStyle.Flex : DisplayStyle.None;
                 root.Add(standaloneAlert);
+                root.Add(NextMaFinalizeUi.CreateErrorLabel(session, "next-standalone-copy-required-error"));
             }
 
             var columns = Box("at-next__overview-grid");
@@ -109,11 +124,17 @@ namespace AvatarTransmute
             {
                 var ndmfStatus = NdmfStatus(avatar, report);
                 bool failed = ndmfStatus == ShikiStatus.Error;
+                VisualElement ndmfFinalize = null;
+                if (avatar.PendingNdmf && hasModularAvatar)
+                {
+                    ndmfFinalize = NextMaFinalizeUi.CreateButton(session, createFinalCopy, null,
+                        "next-overview-ndmf-finalize", ShikiButtonVariant.Secondary, ShikiButtonSize.Sm);
+                }
                 checks.Body.Add(CheckRow(ndmfStatus,
                     T(avatar.HasModularAvatar ? "modular_avatar" : "ndmf"),
                     T(failed ? "ndmf_failed" : avatar.AutoNdmf ? "ndmf_auto" : "ndmf_manual"),
                     "details", failed ? (Action)(() => navigate(NextPage.Report)) : openNdmf,
-                    showAction: failed || !avatar.AutoNdmf));
+                    showAction: failed || !avatar.AutoNdmf, extraAction: ndmfFinalize));
             }
 
             if (!avatar.ExpressionsMeasured)
@@ -221,7 +242,7 @@ namespace AvatarTransmute
         }
 
         private static VisualElement CheckRow(ShikiStatus status, string title, string detail, string actionKey,
-            Action onClick, bool showAction)
+            Action onClick, bool showAction, VisualElement extraAction = null)
         {
             var row = Box("at-next__check");
             var badge = Box("at-next__check-icon");
@@ -235,11 +256,21 @@ namespace AvatarTransmute
             text.Add(Text(title));
             text.Add(Text(detail, "at-next__caption"));
             row.Add(text);
-            if (showAction)
+            if (showAction || extraAction != null)
             {
-                var action = Button(actionKey, onClick);
-                action.AddToClassList("at-next__check-action");
-                row.Add(action);
+                var actions = Box("at-next__check-actions");
+                if (showAction)
+                {
+                    var action = Button(actionKey, onClick);
+                    action.AddToClassList("at-next__check-action");
+                    actions.Add(action);
+                }
+                if (extraAction != null)
+                {
+                    extraAction.AddToClassList("at-next__check-action");
+                    actions.Add(extraAction);
+                }
+                row.Add(actions);
             }
             return row;
         }

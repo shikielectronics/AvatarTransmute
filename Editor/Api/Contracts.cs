@@ -462,6 +462,10 @@ namespace AvatarTransmute
         public bool exportNodeConstraints;
         // EditMode VRChat EX Menu / Expression Parameter overrides applied during VrcInitialState evaluation.
         [HideInInspector] public List<VrcParameterOverride> parameterOverrides = new List<VrcParameterOverride>();
+        // Modular Avatar outfit choices applied to the temporary NDMF/VrcInitialState copies only.
+        [HideInInspector] public List<ModularAvatarOutfitSetting> maOutfitSelections = new List<ModularAvatarOutfitSetting>();
+        [HideInInspector] public List<ModularAvatarOutfitPrefabSetting> maOutfitPrefabs = new List<ModularAvatarOutfitPrefabSetting>();
+        [HideInInspector] public List<ModularAvatarOutfitFinalState> maOutfitFinalStates = new List<ModularAvatarOutfitFinalState>();
 
         internal void MigrateSpringConversionSchema()
         {
@@ -490,6 +494,8 @@ namespace AvatarTransmute
         public string prefabPath, reportPath;
         public AvatarReport before, after;
         internal string generatedFolder;
+        internal ModularAvatarOutfits.Application outfitApplication;
+        internal NdmfTransformMap transformMap;
     }
     public sealed class ExportResult
     {

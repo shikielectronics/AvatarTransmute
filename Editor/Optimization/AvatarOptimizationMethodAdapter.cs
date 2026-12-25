@@ -127,7 +127,7 @@ namespace AvatarTransmute
                     report.Add(Severity.Warning, "NDMF_BAKE_REQUIRED", "",
                         "Standalone ADO は専用の軽量化コピー上でのみ実行されます。入力に未処理の " +
                         string.Join(" / ", pending) +
-                        " 設定が残っています。処理済みコピーを作成・選択してから検証または VRM 出力してください。");
+                        " 設定が残っています。MA衣装を反映した確定コピーを作成・選択してから検証または VRM 出力してください。");
                 return;
             }
             if (!IsExternal(method)) return;
@@ -142,7 +142,7 @@ namespace AvatarTransmute
             {
                 report.Add(Severity.Warning, "NDMF_BAKE_REQUIRED", "",
                     "選択した外部最適化方式では未処理の " + string.Join(" / ", pendingInputs) +
-                    " 設定が残っています。処理済みコピーを作成・選択してから検証または VRM 出力してください。");
+                    " 設定が残っています。MA衣装を反映した確定コピーを作成・選択してから検証または VRM 出力してください。");
                 return;
             }
             if (!externalAlreadyApplied)

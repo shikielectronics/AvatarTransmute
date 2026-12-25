@@ -26,6 +26,11 @@ namespace AvatarTransmute.Vrm.Vrm0Spec
         public bool locomotionGuarded;
         /// <summary>Bistability result of the reference probes (gravity guard must not touch these).</summary>
         public bool bistable;
+        /// <summary>SPR-STILL2: fitted parameters per candidate center, effective length and gravity regime.</summary>
+        public Dictionary<SimFrame, Vrm0SpringParams> fits;
+        public Dictionary<SimFrame, float> centerLosses;
+        public float effectiveLength;
+        public bool fitGravity, againstGravity;
     }
 
     /// <summary>
@@ -223,6 +228,8 @@ namespace AvatarTransmute.Vrm.Vrm0Spec
         }
         /// <summary>Below this weighted Immobile the root-translation channel gets the larger weight (v4 4.2 note).</summary>
         internal const float MobileImmobileThreshold = 0.5f;
+        /// <summary>Extra center fits (added by SPR-STILL2) start from the first fitted center and use fewer iterations.</summary>
+        internal const int ExtraCenterIterations = 4;
 
         /// <summary>
         /// Theory v4 4.2 five-channel suite on the avatar's real hierarchy offsets (the parent pivot is the
@@ -642,6 +649,26 @@ namespace AvatarTransmute.Vrm.Vrm0Spec
         internal static float Sigmoid(float z) => 1f / (1f + Mathf.Exp(-z));
         internal static float Logit(float u) { u = Mathf.Clamp(u, 1e-4f, 1f - 1e-4f); return Mathf.Log(u / (1f - u)); }
 
+        /// <summary>
+        /// SPR-STILL2 center candidates used by Solve (the public CenterCandidates helper stays as theory v4).
+        /// AllMotion chains with high Immobile compare the parent bone and the avatar root; World is never
+        /// a candidate there. Near Immobile 1.0 the parent bone stays alone.
+        /// </summary>
+        internal static List<SimFrame> SolveCenterCandidates(SpecChainSource source, float immobile, bool allowCenter, bool locomotionSafe)
+        {
+            if (!allowCenter) return CenterCandidates(source, immobile, allowCenter, locomotionSafe);
+            bool forced = SpringLocomotionGuard.RequiresLocomotionSafeCenter(source, immobile, out var safeCenter);
+            bool allMotion = source != null && !source.immobileWorld;
+            if (allMotion && (forced || immobile >= ParentCenterImmobile))
+            {
+                if (immobile >= SpringCenterSelection.AllMotionKeepParentImmobile) return new List<SimFrame> { SimFrame.Parent };
+                if (forced) return new List<SimFrame> { SimFrame.Parent, SimFrame.AvatarRoot };
+                return new List<SimFrame> { SimFrame.World, SimFrame.Parent, SimFrame.AvatarRoot };
+            }
+            if (forced) return new List<SimFrame> { safeCenter };
+            return CenterCandidates(source, immobile, allowCenter, locomotionSafe);
+        }
+
         internal static Vrm0SpecSolution Solve(SimChain chain, SpecChainSource source, Vrm0SpecProfile profile,
             bool allowCenter = true, int maxIterations = 80, IList<SimFrame> forcedCenters = null,
             ReferenceProvider reference = null, bool locomotionSafe = false, float stiffnessScale = 1f,
@@ -659,9 +686,7 @@ namespace AvatarTransmute.Vrm.Vrm0Spec
             bool againstGravity = HasGravity(source) &&
                                   Vector3.Dot(EffectiveRestDirection(chain), GravityDirection(chain, source)) < -0.5f;
             float immobile = Weighted(problem.weights, i => source.joints[i].immobile);
-            var centers = CenterCandidates(source, immobile, allowCenter, locomotionSafe);
-            if (SpringLocomotionGuard.RequiresLocomotionSafeCenter(source, immobile, out var safeCenter))
-                centers = new List<SimFrame> { safeCenter };
+            var centers = SolveCenterCandidates(source, immobile, allowCenter, locomotionSafe);
             if (forcedCenters != null) { centers.Clear(); centers.AddRange(forcedCenters); }
 
             int evaluations = 0;
@@ -681,24 +706,35 @@ namespace AvatarTransmute.Vrm.Vrm0Spec
                 evaluations++;
                 return Loss(problem, Decode(z, center), out _, out _, out _);
             }
-            Vrm0SpringParams SearchAt(SimFrame center, out float loss)
+            Vrm0SpringParams SearchAt(SimFrame center, out float loss, Vrm0SpringParams? warmStart = null, int? iterationLimit = null)
             {
                 int dims = fitGravity ? 3 : 2;
                 var start = new float[dims];
-                start[0] = Logit(analytic.stiffness / kMax);
-                start[1] = Logit((analytic.drag - dMin) / Mathf.Max(1e-4f, dMax - dMin));
-                if (fitGravity) start[2] = Logit(analytic.gravityPower / gMax);
-                // coarse pre-scan guards against a poor analytic start
-                float startLoss = Evaluate(start, center);
-                foreach (float ku in new[] { 0.02f, 0.08f, 0.25f, 0.6f })
-                foreach (float du in new[] { 0.05f, 0.2f, 0.45f, 0.8f })
+                if (warmStart.HasValue && warmStart.Value.stiffness > -1f)
                 {
-                    var z = (float[])start.Clone();
-                    z[0] = Logit(ku); z[1] = Logit(du);
-                    float l = Evaluate(z, center);
-                    if (l < startLoss) { startLoss = l; start = z; }
+                    var w = warmStart.Value;
+                    start[0] = Logit(Mathf.Clamp(w.stiffness / kMax, 1e-4f, 0.9999f));
+                    start[1] = Logit(Mathf.Clamp((w.drag - dMin) / Mathf.Max(1e-4f, dMax - dMin), 1e-4f, 0.9999f));
+                    if (fitGravity) start[2] = Logit(Mathf.Clamp(w.gravityPower / gMax, 1e-4f, 0.9999f));
                 }
-                var result = NelderMead(z => Evaluate(z, center), start, maxIterations, 1e-4f);
+                else
+                {
+                    start[0] = Logit(analytic.stiffness / kMax);
+                    start[1] = Logit((analytic.drag - dMin) / Mathf.Max(1e-4f, dMax - dMin));
+                    if (fitGravity) start[2] = Logit(analytic.gravityPower / gMax);
+                    // coarse pre-scan guards against a poor analytic start
+                    float startLoss = Evaluate(start, center);
+                    foreach (float ku in new[] { 0.02f, 0.08f, 0.25f, 0.6f })
+                    foreach (float du in new[] { 0.05f, 0.2f, 0.45f, 0.8f })
+                    {
+                        var z = (float[])start.Clone();
+                        z[0] = Logit(ku); z[1] = Logit(du);
+                        float l = Evaluate(z, center);
+                        if (l < startLoss) { startLoss = l; start = z; }
+                    }
+                }
+                int iterations = iterationLimit.HasValue ? iterationLimit.Value : maxIterations;
+                var result = NelderMead(z => Evaluate(z, center), start, iterations, 1e-4f);
                 loss = Evaluate(result, center);
                 return Decode(result, center);
             }
@@ -710,35 +746,62 @@ namespace AvatarTransmute.Vrm.Vrm0Spec
                 return p;
             }
 
-            // the exact-equivalence start is itself a candidate (in the World frame)
+            // the exact-equivalence start is itself a candidate only when World is an allowed center
             Vrm0SpringParams best = analytic;
-            float bestLoss = Loss(problem, analytic, out _, out _, out _);
+            float bestLoss = float.MaxValue;
+            bool hasBest = false;
+            if (centers.Contains(SimFrame.World))
+            {
+                bestLoss = Loss(problem, analytic, out _, out _, out _);
+                hasBest = true;
+            }
             if (extraStarts != null)
                 foreach (var s in extraStarts)
                 {
+                    if (!centers.Contains(s.center)) continue;
                     float l = Loss(problem, s, out _, out _, out _);
-                    if (l < bestLoss) { bestLoss = l; best = s; }
+                    if (!hasBest || l < bestLoss) { bestLoss = l; best = s; hasBest = true; }
                 }
             var byCenter = new Dictionary<SimFrame, Vrm0SpringParams>();
+            var centerLosses = new Dictionary<SimFrame, float>();
             foreach (var center in centers)
             {
-                var candidate = SearchAt(center, out float loss);
-                byCenter[center] = candidate;
-                if (loss < bestLoss) { bestLoss = loss; best = candidate; }
+                Vrm0SpringParams? warm = null;
+                int? iterationLimit = null;
+                if (byCenter.Count > 0 && center == SimFrame.AvatarRoot && source != null && !source.immobileWorld)
+                {
+                    SimFrame warmCenter = centers[0];
+                    float warmLoss = float.MaxValue;
+                    foreach (var kv in centerLosses)
+                        if (kv.Value < warmLoss) { warmLoss = kv.Value; warmCenter = kv.Key; }
+                    warm = byCenter[warmCenter];
+                    iterationLimit = Mathf.Min(maxIterations, ExtraCenterIterations);
+                }
+                var candidate = SearchAt(center, out float loss, warm, iterationLimit);
+                byCenter[center] = WithScale(candidate);
+                centerLosses[center] = loss;
+                if (!hasBest || loss < bestLoss) { bestLoss = loss; best = candidate; hasBest = true; }
             }
+            if (!hasBest) { best = analytic; bestLoss = 0f; }
             best = WithScale(best);
             Vrm0SpringParams Refit(SimFrame center)
             {
                 if (!byCenter.TryGetValue(center, out var candidate))
-                    candidate = SearchAt(center, out _);
-                return WithScale(candidate);
+                {
+                    candidate = WithScale(SearchAt(center, out float loss));
+                    byCenter[center] = candidate;
+                    centerLosses[center] = loss;
+                }
+                return candidate;
             }
             best = SpringLocomotionGuard.ApplyToVrm0(chain, source, best, analytic, effectiveLength, profile,
                 problem.bistable, Refit, out bool guarded);
             var solution = new Vrm0SpecSolution
             {
                 parameters = best, analytic = analytic, centerSearched = centers.Count > 1, evaluations = evaluations,
-                locomotionGuarded = guarded, bistable = problem.bistable
+                locomotionGuarded = guarded, bistable = problem.bistable,
+                fits = byCenter, centerLosses = centerLosses, effectiveLength = effectiveLength,
+                fitGravity = fitGravity, againstGravity = againstGravity
             };
             solution.loss = Loss(problem, best, out solution.trajectoryRmse, out solution.equilibriumErrorDegrees, out solution.maxLimitViolationDegrees);
             solution.analyticLoss = Loss(problem, analytic, out solution.analyticTrajectoryRmse, out _, out _);

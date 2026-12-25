@@ -100,6 +100,10 @@ namespace AvatarTransmute
             preview.Body.Add(previewCanvas);
             preview.Body.Add(previewStatus);
             preview.Body.Add(Text(T("outfits_preview_controls"), "at-next__conversion-note"));
+            column.Add(NextMaOutfitsCard.Build(session, changed,
+                immediate => livePreview?.Sync(session.Avatar, session.PageOptions,
+                    session.PageOptions.parameterOverrides, immediate,
+                    session.PageOptimization.excludedObjectIds)));
             column.Add(settings);
             split.Add(column);
             split.Add(preview);
@@ -128,7 +132,7 @@ namespace AvatarTransmute
                 clear.SetEnabled(NextOutfitsSettings.HasAnyOverride(session.PageOptions.parameterOverrides));
                 changed();
                 livePreview?.Sync(session.Avatar, session.PageOptions, session.PageOptions.parameterOverrides,
-                    immediate: immediate);
+                    immediate, session.PageOptimization.excludedObjectIds);
             }
 
             bool? ToggleState(VrcMenuNode node)
@@ -306,7 +310,7 @@ namespace AvatarTransmute
             {
                 livePreview = new NextOutfitPreview(previewCanvas, previewStatus);
                 livePreview.Sync(session.Avatar, session.PageOptions, session.PageOptions.parameterOverrides,
-                    immediate: true);
+                    immediate: true, session.PageOptimization.excludedObjectIds);
                 previewCanvas.RegisterCallback<DetachFromPanelEvent>(_ => DisposePreview());
             }
         }

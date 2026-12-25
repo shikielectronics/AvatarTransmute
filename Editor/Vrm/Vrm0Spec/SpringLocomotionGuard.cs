@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using UnityEngine;
 
 namespace AvatarTransmute.Vrm.Vrm0Spec
@@ -540,6 +541,418 @@ namespace AvatarTransmute.Vrm.Vrm0Spec
             return p;
         }
 
+        // ---------- world-centre locomotion flow guard (VRM 0.x final stage) ----------
+
+        internal enum FlowMotionKind { Run, Fall, Teleport, Turn }
+
+        /// <summary>Sprint, fall, teleport and yaw-turn probes (metres, seconds, degrees).</summary>
+        internal const float FlowRunSpeed = 5f, FlowRunRest = 0.2f, FlowRunAccel = 0.3f, FlowRunCruise = 0.9f, FlowRunDecel = 0.3f;
+        internal const float FlowStopSeconds = 0.6f;
+        internal const float FlowFallSpeed = 6f, FlowFallSeconds = 0.5f;
+        internal const float FlowTeleportDistance = 3f;
+        internal const float FlowTurnSpeed = 180f, FlowTurnSeconds = 1f;
+        internal const float FlowSpikeDt = 0.1f;
+        internal static readonly int[] FlowFrameRates = { 30, 60, 120 };
+
+        /// <summary>
+        /// Failure 1: the chain swings at least 25° more than the original PhysBone and past 60°.
+        /// 25° absorbs fit error; 60° is where a world-fixed chain visibly breaks during locomotion.
+        /// </summary>
+        internal const float FlowSwingMarginDegrees = 25f, FlowSwingFloorDegrees = 60f;
+        /// <summary>
+        /// Failure 2: 0.6 s after stopping, the chain still sits at least 20° further from its animated
+        /// rest direction than the original PhysBone (it did not come back).
+        /// </summary>
+        internal const float FlowReturnMarginDegrees = 20f;
+
+        internal sealed class FlowCondition
+        {
+            public FlowMotionKind kind;
+            public int fps;
+            public bool spike;
+            public string motion;
+            public float peakDegrees, endDegrees, referencePeakDegrees, referenceEndDegrees;
+            public bool swingFailed, returnFailed;
+            public bool Unsafe => swingFailed || returnFailed;
+            public string FailureReason
+            {
+                get
+                {
+                    if (swingFailed && returnFailed) return "swing+return";
+                    if (swingFailed) return "swing";
+                    if (returnFailed) return "return";
+                    return "pass";
+                }
+            }
+        }
+
+        internal sealed class FlowResult
+        {
+            public float peakDegrees, endDegrees, referencePeakDegrees, referenceEndDegrees;
+            public bool swingFailed, returnFailed;
+            public FlowCondition swingExample, returnExample;
+            public readonly List<FlowCondition> conditions = new List<FlowCondition>();
+            public string motion;
+            private FlowCondition worstAny;
+            public bool Unsafe => swingFailed || returnFailed;
+
+            private static float SwingExcess(FlowCondition c) => c.peakDegrees - c.referencePeakDegrees;
+            private static float ReturnExcess(FlowCondition c) => c.endDegrees - c.referenceEndDegrees;
+            private static float Excess(FlowCondition c) => Mathf.Max(SwingExcess(c), ReturnExcess(c));
+
+            public void Record(FlowMotionKind kind, int fps, bool spike,
+                float peak, float end, float referencePeak, float referenceEnd)
+            {
+                var c = new FlowCondition
+                {
+                    kind = kind, fps = fps, spike = spike,
+                    motion = kind + "@" + fps.ToString(CultureInfo.InvariantCulture) + (spike ? "+spike" : ""),
+                    peakDegrees = peak, endDegrees = end, referencePeakDegrees = referencePeak, referenceEndDegrees = referenceEnd,
+                    swingFailed = peak - referencePeak >= FlowSwingMarginDegrees && peak > FlowSwingFloorDegrees,
+                    returnFailed = end - referenceEnd >= FlowReturnMarginDegrees
+                };
+                conditions.Add(c);
+                if (worstAny == null || Excess(c) > Excess(worstAny)) worstAny = c;
+                if (c.swingFailed)
+                {
+                    swingFailed = true;
+                    if (swingExample == null || SwingExcess(c) > SwingExcess(swingExample)) swingExample = c;
+                }
+                if (c.returnFailed)
+                {
+                    returnFailed = true;
+                    if (returnExample == null || ReturnExcess(c) > ReturnExcess(returnExample)) returnExample = c;
+                }
+                var representative = swingExample;
+                if (returnExample != null && (representative == null || Excess(returnExample) > Excess(representative)))
+                    representative = returnExample;
+                if (representative == null) representative = worstAny;
+                if (representative != null)
+                {
+                    motion = representative.motion;
+                    peakDegrees = representative.peakDegrees;
+                    endDegrees = representative.endDegrees;
+                    referencePeakDegrees = representative.referencePeakDegrees;
+                    referenceEndDegrees = representative.referenceEndDegrees;
+                }
+            }
+        }
+
+        internal sealed class GuardCandidateDiagnostic
+        {
+            public string label;
+            public SimFrame center;
+            public float stiffness, drag, gravityPower;
+            /// <summary>With the user's multiplier, as judged and written (VRM 1.0 only).</summary>
+            public float? writtenStiffness;
+            public float rotationError, flowError, combinedError;
+            public float rotationSwingError, rotationSettledSwingError, flowSwingError;
+            public float restOffset, restReference, restDirectionError, restDirectionRms;
+            public bool restGravityRefit, restPriorityConflict, stiffnessBinarySearch;
+            public float swingExcess, limitExcess;
+            public float rotationPeak, rotationReferencePeak, rotationSwing, rotationReferenceSwing;
+            public bool flowSafe, accepted;
+            public string rejection;
+        }
+
+        internal sealed class GuardColliderAdjustment
+        {
+            public int node, sphereIndex;
+            public string chain;
+            public float originalRadius, newRadius;
+            public bool removed;
+            public string reason;
+            public float originalHitRadius, newHitRadius;
+            public float limitLoosenDegrees;
+        }
+        internal sealed class GuardChainDiagnostic
+        {
+            public string chain;
+            public int rootNode = -1;
+            public string rootName;
+            public int colliderCount;
+            public SimFrame centerBefore;
+            public SimFrame centerAfter;
+            public int centerNode = -1;
+            public int groupSize = 1;
+            public bool switched, stillUnsafe, merged, mergeBlocked, restConflict, selectedStiffnessBinarySearch;
+            public FlowResult before, after;
+            public string selectedCandidate;
+            public float selectedRotationError, selectedFlowError, selectedCombinedError;
+            public float selectedRotationSwing, selectedRotationReferenceSwing;
+            public float selectedRestOffset, selectedRestReference;
+            public float selectedRestDirectionError, selectedRestDirectionRms;
+            public float selectedRestGravityZeroOffset, selectedRestGravityZeroDirection;
+            public float selectedRestNoColliderOffset, selectedRestNoColliderDirection;
+            public float selectedRestOtherDirection;
+            public float restCauseGravity, restCauseCollider, restCauseOther;
+            public string restCause;
+            public int colliderSpheresShrunk, colliderSpheresRemoved;
+            public float restOriginalPenetration, restOutputPenetration, restVirtualLimitPenetration;
+            public int virtualLimitSpheresAdjusted, virtualLimitSpheresRemoved;
+            public float virtualLimitMaxLoosenDegrees;
+            /// <summary>Final check on the written values: degrees outside the allowed range before and after.</summary>
+            public float finalViolationBefore, finalViolationAfter;
+            public string finalWorstMotion;
+            public bool finalGuardChanged;
+            public readonly List<GuardColliderAdjustment> colliderAdjustments = new List<GuardColliderAdjustment>();
+            public string selectedRejection;
+            public readonly List<GuardCandidateDiagnostic> candidates = new List<GuardCandidateDiagnostic>();
+            public readonly List<SimSphere> simColliders = new List<SimSphere>();
+        }
+
+        private static float FlowSmooth(float x)
+        {
+            x = Mathf.Clamp01(x);
+            return x * x * (3f - 2f * x);
+        }
+
+        private static float FlowIntegralSmooth(float x)
+        {
+            x = Mathf.Clamp01(x);
+            return x * x * x - 0.5f * x * x * x * x;
+        }
+
+        private static float FlowRunDistance(float velocity, float t)
+        {
+            if (t <= FlowRunRest) return 0f;
+            float tau = t - FlowRunRest;
+            float accelDistance = velocity * FlowRunAccel * 0.5f;
+            if (tau <= FlowRunAccel) return velocity * FlowRunAccel * FlowIntegralSmooth(tau / FlowRunAccel);
+            tau -= FlowRunAccel;
+            if (tau <= FlowRunCruise) return accelDistance + velocity * tau;
+            tau -= FlowRunCruise;
+            float cruiseDistance = accelDistance + velocity * FlowRunCruise;
+            if (tau <= FlowRunDecel)
+            {
+                float x = Mathf.Clamp01(tau / FlowRunDecel);
+                return cruiseDistance + velocity * FlowRunDecel * (x - FlowIntegralSmooth(x));
+            }
+            return cruiseDistance + velocity * FlowRunDecel * 0.5f;
+        }
+
+        private static float FlowStopTime(FlowMotionKind kind)
+        {
+            switch (kind)
+            {
+                case FlowMotionKind.Run: return FlowRunRest + FlowRunAccel + FlowRunCruise + FlowRunDecel;
+                case FlowMotionKind.Fall: return FlowRunRest + FlowFallSeconds;
+                case FlowMotionKind.Teleport: return FlowRunRest;
+                default: return FlowRunRest + FlowTurnSeconds;
+            }
+        }
+
+        private static float FlowDuration(FlowMotionKind kind) => FlowStopTime(kind) + FlowStopSeconds;
+
+        private static float FlowSpikeTime(FlowMotionKind kind)
+        {
+            switch (kind)
+            {
+                case FlowMotionKind.Run: return 0.65f;
+                case FlowMotionKind.Fall: return FlowRunRest + 0.25f;
+                case FlowMotionKind.Teleport: return FlowRunRest;
+                default: return FlowRunRest + 0.5f;
+            }
+        }
+
+        /// <summary>Unity-space motion (forward +Z, yaw +) expressed in the exporter's glTF nodes,
+        /// which UniVRM mirrors on Z when loaded (Unity = (x, y, -z)).</summary>
+        private static SimPose FlowPose(FlowMotionKind kind, float t)
+        {
+            switch (kind)
+            {
+                case FlowMotionKind.Run:
+                    return new SimPose(new Vector3(0f, 0f, -FlowRunDistance(FlowRunSpeed, t)), Quaternion.identity);
+                case FlowMotionKind.Fall:
+                {
+                    float y = t <= FlowRunRest ? 0f : -FlowFallSpeed * Mathf.Min(t - FlowRunRest, FlowFallSeconds);
+                    return new SimPose(new Vector3(0f, y, 0f), Quaternion.identity);
+                }
+                case FlowMotionKind.Teleport:
+                    return new SimPose(new Vector3(0f, 0f, t >= FlowRunRest ? -FlowTeleportDistance : 0f), Quaternion.identity);
+                default:
+                {
+                    float angle = t <= FlowRunRest ? 0f : Mathf.Min(FlowTurnSpeed * (t - FlowRunRest), FlowTurnSpeed * FlowTurnSeconds);
+                    return new SimPose(Vector3.zero, Quaternion.AngleAxis(-angle, Vector3.up));
+                }
+            }
+        }
+
+        /// <summary>
+        /// One flow probe sampled at fps; spike inserts a single 100 ms frame in the active phase.
+        /// Frame dt is stored per frame because UniVRM only scales stiffness and gravity by dt.
+        /// </summary>
+        internal static SimMotion BuildFlowMotion(FlowMotionKind kind, int fps, bool spike)
+        {
+            float dt = 1f / Mathf.Max(1, fps);
+            float duration = FlowDuration(kind);
+            float spikeAt = FlowSpikeTime(kind);
+            var times = new List<float>();
+            var deltas = new List<float>();
+            times.Add(0f);
+            deltas.Add(dt);
+            float t = 0f;
+            bool spiked = false;
+            for (int guard = 0; t < duration - 1e-5f && guard < 100000; guard++)
+            {
+                float step = dt;
+                if (spike && !spiked && t + dt >= spikeAt - 1e-5f) { step = FlowSpikeDt; spiked = true; }
+                t += step;
+                times.Add(t);
+                deltas.Add(step);
+            }
+            var motion = SimMotion.Static(times.Count, Vector3.zero);
+            motion.deltaTime = dt;
+            motion.frameDeltaTimes = deltas.ToArray();
+            for (int f = 0; f < times.Count; f++) motion.avatarRoot[f] = FlowPose(kind, times[f]);
+            return motion;
+        }
+
+        internal static void MeasureFlow(SimChain chain, SimMotion motion, SimTrajectory trajectory, out float peak, out float end)
+        {
+            int n = chain.Count;
+            var rest = new Vector3[n];
+            for (int i = 0; i < n; i++)
+            {
+                var c = chain.Tail(i) - chain.joints[i];
+                rest[i] = c.sqrMagnitude > 1e-12f ? c.normalized : Vector3.up;
+            }
+            peak = 0f;
+            end = 0f;
+            for (int f = 0; f < trajectory.Frames; f++)
+            {
+                var parent = motion.Parent(f);
+                var head = parent.TransformPoint(chain.joints[0]);
+                float frameMax = 0f;
+                for (int i = 0; i < n; i++)
+                {
+                    var tail = trajectory.tails[f][i];
+                    var dir = tail - head;
+                    if (dir.sqrMagnitude > 1e-16f)
+                    {
+                        dir.Normalize();
+                        frameMax = Mathf.Max(frameMax, Vector3.Angle(parent.rotation * rest[i], dir));
+                    }
+                    head = tail;
+                }
+                peak = Mathf.Max(peak, frameMax);
+                if (f == trajectory.Frames - 1) end = frameMax;
+            }
+        }
+
+        /// <summary>
+        /// Runs the four locomotion probes at every frame rate and with a 100 ms spike, against the
+        /// original PhysBone on the same motion. Detects a World center that only stays still because
+        /// the avatar never moves, and a chain that does not come back 0.6 s after stopping.
+        /// </summary>
+        // The reference coefficient table is calibrated per 60 Hz frame. Directly rescaling it to a
+        // 100 ms frame changed the calibrated response (measured: a teleport reference peak fell
+        // from 90.2 deg to 54.3 deg), so the reference is stepped on a fixed 60 Hz grid over the
+        // continuous motion timeline and aligned to the candidate's total duration and event times.
+        private const int ReferenceFineRate = 60;
+
+        internal static SimMotion BuildFixedReferenceMotion(FlowMotionKind kind)
+        {
+            float duration = FlowDuration(kind);
+            int steps = Mathf.RoundToInt(duration * ReferenceFineRate);
+            var motion = SimMotion.Static(steps + 1, Vector3.zero);
+            motion.deltaTime = 1f / ReferenceFineRate;
+            for (int f = 0; f <= steps; f++)
+                motion.avatarRoot[f] = FlowPose(kind, f / (float)ReferenceFineRate);
+            return motion;
+        }
+
+        internal static FlowResult MeasureWorldCenterFlow(SimChain chain, SpecChainSource source, Vrm0SpringParams p,
+            IList<SimSphere> colliders = null)
+        {
+            var result = new FlowResult();
+            if (chain == null || chain.Count == 0 || source == null) return result;
+            foreach (FlowMotionKind kind in new[] { FlowMotionKind.Run, FlowMotionKind.Fall, FlowMotionKind.Teleport, FlowMotionKind.Turn })
+            {
+                var referenceMotion = BuildFixedReferenceMotion(kind);
+                MeasureFlow(chain, referenceMotion,
+                    PhysBoneReferenceSolver.Run(chain, source, referenceMotion), out float refPeak, out float refEnd);
+                foreach (int fps in FlowFrameRates)
+                    EvaluateFlow(chain, source, p, colliders, kind, fps, false, refPeak, refEnd, result);
+                EvaluateFlow(chain, source, p, colliders, kind, FrameRateInt, true, refPeak, refEnd, result);
+            }
+            return result;
+        }
+
+        private const int FrameRateInt = 60;
+
+        private static void EvaluateFlow(SimChain chain, SpecChainSource source, Vrm0SpringParams p, IList<SimSphere> colliders,
+            FlowMotionKind kind, int fps, bool spike, float refPeak, float refEnd, FlowResult result)
+        {
+            var motion = BuildFlowMotion(kind, fps, spike);
+            var trajectory = Vrm0SpringSimulator.Run(chain, motion, p, colliders);
+            MeasureFlow(chain, motion, trajectory, out float peak, out float end);
+            result.Record(kind, fps, spike, peak, end, refPeak, refEnd);
+        }
+
+        internal static string DescribeFailures(FlowResult r)
+        {
+            var parts = new List<string>();
+            if (r.swingExample != null)
+                parts.Add(string.Format(CultureInfo.InvariantCulture,
+                    "最大振れ {0:0.#}° / 元 {1:0.#}°（{2}）",
+                    r.swingExample.peakDegrees, r.swingExample.referencePeakDegrees, r.swingExample.motion));
+            if (r.returnExample != null)
+                parts.Add(string.Format(CultureInfo.InvariantCulture,
+                    "停止0.6秒後 {0:0.#}° / 元 {1:0.#}°（{2}）",
+                    r.returnExample.endDegrees, r.returnExample.referenceEndDegrees, r.returnExample.motion));
+            return string.Join("、", parts);
+        }
+
+        internal static string UnstableDetail(FlowResult after) => after == null ? null : string.Format(CultureInfo.InvariantCulture,
+            "移動試験で揺れが残ります（{0}）。center をアバタールートにしても不合格です。", DescribeFailures(after));
+
+        /// <summary>
+        /// Final-stage VRM 0.x guard: a World-centered chain that fails the flow probes gets the
+        /// avatar root as center without touching its coefficients. Cluster output never keeps a
+        /// World-centered chain because cluster's runtime could not be verified on-device.
+        /// Returns true when the center was switched; <paramref name="stillUnsafe"/> reports a chain
+        /// that fails even with the avatar-root center.
+        /// </summary>
+        internal static bool GuardWorldCenterFlow(SimChain chain, SpecChainSource source, ref Vrm0SpringParams p,
+            IList<SimSphere> colliders, bool clusterOutput, out bool stillUnsafe, out string detail)
+        {
+            return GuardWorldCenterFlow(chain, source, ref p, colliders, clusterOutput,
+                out stillUnsafe, out detail, out _, out _);
+        }
+
+        internal static bool GuardWorldCenterFlow(SimChain chain, SpecChainSource source, ref Vrm0SpringParams p,
+            IList<SimSphere> colliders, bool clusterOutput, out bool stillUnsafe, out string detail,
+            out FlowResult before, out FlowResult after)
+        {
+            stillUnsafe = false;
+            detail = null;
+            before = null;
+            after = null;
+            if (p.center != SimFrame.World || chain == null || chain.Count == 0 || source == null) return false;
+            if (!clusterOutput)
+            {
+                before = MeasureWorldCenterFlow(chain, source, p, colliders);
+                if (!before.Unsafe) return false;
+            }
+            p.center = SimFrame.AvatarRoot;
+            after = MeasureWorldCenterFlow(chain, source, p, colliders);
+            if (after.Unsafe)
+            {
+                stillUnsafe = true;
+                detail = UnstableDetail(after);
+            }
+            return true;
+        }
+
+        internal static bool IsFlowSafeAtFinalCenter(SimChain chain, SpecChainSource source, Vrm0SpringParams p,
+            IList<SimSphere> colliders = null)
+        {
+            if (chain == null || source == null || chain.Count == 0) return true;
+            if (p.center == SimFrame.Parent) return true;
+            return !MeasureWorldCenterFlow(chain, source, p, colliders).Unsafe;
+        }
+
         // ---------- helpers ----------
 
         private static Vrm1SpringParams Clone(Vrm1SpringParams p) => new Vrm1SpringParams
@@ -589,7 +1002,7 @@ namespace AvatarTransmute.Vrm.Vrm0Spec
             return w;
         }
 
-        private static float WeightedImmobile(SimChain chain, SpecChainSource source)
+        internal static float WeightedImmobile(SimChain chain, SpecChainSource source)
         {
             if (chain == null || source == null || source.joints == null || chain.Count == 0) return 0f;
             return WeightedJoint(chain, source, j => j.immobile);

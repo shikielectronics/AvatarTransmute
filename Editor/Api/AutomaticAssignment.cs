@@ -968,7 +968,7 @@ namespace AvatarTransmute
         internal static AvatarReport AssignSpringRoots(GameObject root, VrmExportOptions options)
         {
             if (!root || options == null) throw new ArgumentNullException();
-            if (ModularAvatarBake.HasModularAvatarComponents(root)) throw new InvalidOperationException("先にMA衣装をベイクしてください。Meshia/AAOの設定はVRM出力時に自動適用されます。");
+            if (ModularAvatarBake.HasModularAvatarComponents(root)) throw new InvalidOperationException("MA衣装を反映してください（先に確定コピーを作成してください）。Meshia/AAOの設定はVRM出力時に自動適用されます。");
             var next = JsonUtility.FromJson<VrmExportOptions>(JsonUtility.ToJson(options));
             var report = new AvatarReport { avatarName = root.name };
             int count = AssignSprings(root, next, report);
@@ -1564,7 +1564,7 @@ namespace AvatarTransmute
             if (ModularAvatarBake.HasModularAvatarComponents(root))
             {
                 report.Add(Severity.Warning, "AUTO_PHYSICS_BAKE_REQUIRED", root.name,
-                    "表情を割当しました。揺れ物はMAをベイクした最終コピーで検出してください。");
+                    "表情を割当しました。揺れ物はMA衣装を反映した確定コピーで検出してください。");
                 return report;
             }
             try

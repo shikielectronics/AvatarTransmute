@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using UnityEditor;
@@ -114,7 +115,8 @@ namespace AvatarTransmute
                 }
             }
         }
-        internal static VrmPrefabResult Build(GameObject source, VrmExportOptions options, string outputFolder)
+        internal static VrmPrefabResult Build(GameObject source, VrmExportOptions options, string outputFolder,
+            IList<ModularAvatarOutfits.AppliedState> appliedOutfits = null)
         {
             if (!source || options == null) throw new ArgumentNullException();
             if (options.vrmVersion != VrmSpecVersion.Vrm1) throw new InvalidOperationException("コンポーネント付きPrefab生成は現在VRM 1.0のみ対応です。VRM 0.xは.vrmファイルとして出力してください。");
@@ -129,7 +131,7 @@ namespace AvatarTransmute
             try
             {
                 var vrmPath = folder + "/Avatar.vrm";
-                var exported = VrmExporter.Export(source,options,Path.GetFullPath(vrmPath));
+                var exported = VrmExporter.Export(source,options,Path.GetFullPath(vrmPath),appliedOutfits);
                 AssetDatabase.ImportAsset(vrmPath,ImportAssetOptions.ForceSynchronousImport | ImportAssetOptions.ForceUpdate);
                 var imported = AssetDatabase.LoadAssetAtPath<GameObject>(vrmPath);
                 if (!imported || !imported.GetComponent(type))

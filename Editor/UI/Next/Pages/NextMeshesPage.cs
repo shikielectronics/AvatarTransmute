@@ -272,6 +272,11 @@ namespace AvatarTransmute
             changed = () => { sharedPreview?.SettingsChanged(); onChanged?.Invoke(); };
             var options = session.PageOptimization;
             Heading(root, T("meshes"), T("desc_meshes"), T("safety_note"));
+            root.Add(NextMaFinalizeUi.CreateSuccessBanner(session, "next-meshes-ma-finalize-success"));
+            var guidance = NextMaFinalizeUi.BuildGuidance(session, "ma_finalize_hint_meshes",
+                "ma_finalize_hint_meshes_optional", "next-meshes-ma-finalize", null, null,
+                "next-meshes-ma-finalize-button");
+            if (guidance != null) root.Add(guidance);
 
             var listing = Surface();
             listing.Body.AddToClassList("at-next__data-body");

@@ -51,14 +51,17 @@ namespace AvatarTransmute
             var nodes = (JArray)glb.Nodes.DeepClone();
             var scene = (JObject)((JArray)glb.Json["scenes"])[(int)glb.Json["scene"]];
             var oldRoots = scene["nodes"] as JArray ?? new JArray(0);
-            nodes.Add(new JObject
-            {
-                ["name"] = "AvatarTransmute_VRM0_Root",
-                ["rotation"] = new JArray(0, 1, 0, 0),
-                ["children"] = (JArray)oldRoots.DeepClone()
-            });
+            nodes.Add(FacingWrapper(oldRoots));
             return nodes;
         }
+
+        /// <summary>The root node that turns the model to VRM 0.x's -Z front; the springs are judged under it.</summary>
+        internal static JObject FacingWrapper(JArray roots) => new JObject
+        {
+            ["name"] = "AvatarTransmute_VRM0_Root",
+            ["rotation"] = new JArray(0, 1, 0, 0),
+            ["children"] = (JArray)roots.DeepClone()
+        };
 
         private static void AddVrm0FacingWrapper(GlbBuilder glb, AvatarReport report)
         {
@@ -67,12 +70,7 @@ namespace AvatarTransmute
             var scene = (JObject)((JArray)glb.Json["scenes"])[(int)glb.Json["scene"]];
             var oldRoots = scene["nodes"] as JArray ?? new JArray(0);
             int wrapper = glb.Nodes.Count;
-            glb.Nodes.Add(new JObject
-            {
-                ["name"] = "AvatarTransmute_VRM0_Root",
-                ["rotation"] = new JArray(0, 1, 0, 0),
-                ["children"] = (JArray)oldRoots.DeepClone()
-            });
+            glb.Nodes.Add(FacingWrapper(oldRoots));
             scene["nodes"] = new JArray(wrapper);
             report.Add(Severity.Info, "VRM0_FORWARD_CONVERTED", "", "VRM 0.x規約の-Z前方向へ座標系を変換しました。");
         }
@@ -517,12 +515,19 @@ namespace AvatarTransmute
                     $"UV(offsetX,offsetY,scaleX,scaleY)={vectors["_MainTex"].ToString(AvatarTransmute.ThirdParty.Newtonsoft.Json.Formatting.None)}, " +
                     $"Alpha={alpha}, BlendMode={blendMode}, ZWrite={(blend && !transparentWithZWrite ? 0 : 1)}, Queue={renderQueue}");
                 var tags = new JObject { ["RenderType"] = blend ? "Transparent" : alpha == "MASK" ? "TransparentCutout" : "Opaque" };
+                int outlineWidthMode = (int)floats["_OutlineWidthMode"];
+                bool outlineMixed = (int)floats["_OutlineColorMode"] == 1;
                 var keywords = new JObject
                 {
                     ["_NORMALMAP"] = normalInfo?["index"] != null,
                     ["_ALPHATEST_ON"] = alpha == "MASK",
                     ["_ALPHABLEND_ON"] = blend,
-                    ["_ALPHAPREMULTIPLY_ON"] = false
+                    ["_ALPHAPREMULTIPLY_ON"] = false,
+                    // MToon 0.x draws outlines by keyword only, and importers do not derive it from the modes.
+                    ["MTOON_OUTLINE_WIDTH_WORLD"] = outlineWidthMode == 1,
+                    ["MTOON_OUTLINE_WIDTH_SCREEN"] = outlineWidthMode == 2,
+                    ["MTOON_OUTLINE_COLOR_FIXED"] = outlineWidthMode != 0 && !outlineMixed,
+                    ["MTOON_OUTLINE_COLOR_MIXED"] = outlineWidthMode != 0 && outlineMixed
                 };
                 result.Add(new JObject
                 {

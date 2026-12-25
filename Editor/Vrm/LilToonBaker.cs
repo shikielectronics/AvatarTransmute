@@ -189,7 +189,7 @@ namespace AvatarTransmute
             cachedBakerShader ? cachedBakerShader : (cachedBakerShader = Shader.Find("Hidden/ltsother_baker"));
 
         internal static bool IsLilToon(Material m) => m && m.shader &&
-            m.shader.name.IndexOf("liltoon", StringComparison.OrdinalIgnoreCase) >= 0;
+            LilShaderIdentity.NameOf(m).IndexOf("liltoon", StringComparison.OrdinalIgnoreCase) >= 0;
         internal static void Validate(Material m)
         {
             if (!IsLilToon(m)) return;
@@ -377,7 +377,7 @@ namespace AvatarTransmute
                     report.Add(uniform ? Severity.Warning : Severity.Info, "BAKED_RGB_RANGE", source.name,
                         $"合成画像RGB範囲 R:{minR}–{maxR} G:{minG}–{maxG} B:{minB}–{maxB}（0–255）。" +
                         (uniform ? "画像全体が単色です。意図した単色材質か、ベイク時点で模様が失われたか確認してください。" : ""));
-                    string mode = outputAlphaMode ?? MaterialAlphaPolicy.Resolve(source.shader ? source.shader.name : "",
+                    string mode = outputAlphaMode ?? MaterialAlphaPolicy.Resolve(LilShaderIdentity.NameOf(source),
                         source.GetTag("RenderType", false, ""), (int)F(source, "_TransparentMode"));
                     bool invisible = mode == "BLEND" && max == 0 || mode == "MASK" && visible == 0;
                     report.Add(invisible ? Severity.Warning : Severity.Info, "BAKED_ALPHA_RANGE", source.name,
@@ -691,6 +691,9 @@ namespace AvatarTransmute
             // Weak layers are only removed from the dynamic MatCap when the static
             // complement covers every contributing pixel. Otherwise the dynamic layer stays.
             internal bool requireFullCoverage;
+            // Black lines and letters on a colored base are artwork. Unless most of the area under the MatCap
+            // is black, black receives the average light of the MatCap instead of its brightest color.
+            internal bool averageOnMinorBlack;
             internal bool reportUnresolved = true;
         }
 
@@ -699,6 +702,7 @@ namespace AvatarTransmute
             internal int changedTotal;
             internal int matcap1Changed, matcap2Changed, reflectionChanged;
             internal bool matcap1Applied, matcap2Applied, reflectionApplied;
+            internal bool blackIsArtwork;
         }
 
         // Reproduces lilToon's metallic diffuse attenuation in lilReflection:
@@ -799,11 +803,11 @@ namespace AvatarTransmute
                 $"fullCoverage={selection.requireFullCoverage}");
             if (selection.matcap1)
                 ApplyMatcapFallbackLayer(pixels, mainWidth, mainHeight, source, maxSize, report, "",
-                    selection.requireFullCoverage, albedoPixels,
+                    selection, albedoPixels, ref result.blackIsArtwork,
                     out result.matcap1Changed, out result.matcap1Applied);
             if (selection.matcap2)
                 ApplyMatcapFallbackLayer(pixels, mainWidth, mainHeight, source, maxSize, report, "2nd",
-                    selection.requireFullCoverage, albedoPixels,
+                    selection, albedoPixels, ref result.blackIsArtwork,
                     out result.matcap2Changed, out result.matcap2Applied);
             if (selection.reflection)
                 result.reflectionChanged = ApplyReflectionFallback(pixels, mainWidth, mainHeight,
@@ -821,7 +825,7 @@ namespace AvatarTransmute
                 report?.Add(Severity.Info, "LILTOON_REFLECTION_BASE_FALLBACK", source.name,
                     "主色が黒一色で外観を色付き反射に依存していたため、画素ごとの反射テクスチャ色を基本色へ固定しました。" +
                     $" 変更画素 {result.reflectionChanged}。");
-            if (selection.reportUnresolved && !matcapApplied && !result.reflectionApplied &&
+            if (selection.reportUnresolved && !result.blackIsArtwork && !matcapApplied && !result.reflectionApplied &&
                 ((selection.matcap1 && F(source, "_UseMatCap") != 0) ||
                  (selection.matcap2 && F(source, "_UseMatCap2nd") != 0) ||
                  (selection.reflection && F(source, "_UseReflection") != 0)))
@@ -831,9 +835,10 @@ namespace AvatarTransmute
         }
 
         private static void ApplyMatcapFallbackLayer(Color32[] pixels, int mainWidth, int mainHeight,
-            Material source, int maxSize, AvatarReport report, string suffix, bool requireFullCoverage,
-            Color32[] albedoPixels, out int changed, out bool applied)
+            Material source, int maxSize, AvatarReport report, string suffix, SpecialColorFallbackSelection selection,
+            Color32[] albedoPixels, ref bool blackIsArtwork, out int changed, out bool applied)
         {
+            bool requireFullCoverage = selection.requireFullCoverage;
             changed = 0;
             applied = false;
             string use = suffix.Length == 0 ? "_UseMatCap" : "_UseMatCap2nd";
@@ -842,6 +847,7 @@ namespace AvatarTransmute
             string blendName = suffix.Length == 0 ? "_MatCapBlend" : "_MatCap2ndBlend";
             string modeName = suffix.Length == 0 ? "_MatCapBlendMode" : "_MatCap2ndBlendMode";
             string maskName = suffix.Length == 0 ? "_MatCapBlendMask" : "_MatCap2ndBlendMask";
+            string uv1Name = suffix.Length == 0 ? "_MatCapBlendUV1" : "_MatCap2ndBlendUV1";
             if (F(source, use) == 0) return;
             float blend = source.HasProperty(blendName) ? Mathf.Clamp01(source.GetFloat(blendName)) : 1f;
             if (blend <= 0) return;
@@ -883,17 +889,49 @@ namespace AvatarTransmute
                 : 0f;
             float contributionScale = gain * shadow;
             float negligible = FastPixelUtility.ByteToWorkingLinear(1) * 0.5f;
+            Color CoverageAt(int i)
+            {
+                if (!hasMaskTexture) return Color.white;
+                var uv = new Vector2((i % mainWidth + .5f) / mainWidth, (i / mainWidth + .5f) / mainHeight);
+                uv = Vector2.Scale(uv, maskScale) + maskOffset;
+                return FastPixelUtility.SampleTextureLinear(maskPixels, maskW, maskH, wrapU, wrapV,
+                    filter, uv.x, uv.y);
+            }
+            // UV1-blended layers do not sample the normal disc, so keep the released representative color.
+            Vector4 blendUV1 = source.HasProperty(uv1Name) ? source.GetVector(uv1Name) : Vector4.zero;
+            bool samplesUV1 = blendUV1.x != 0f || blendUV1.y != 0f;
+            if (selection.averageOnMinorBlack && !samplesUV1)
+            {
+                double covered = 0, black = 0;
+                for (int i = 0; i < pixels.Length; i++)
+                {
+                    if (pixels[i].a <= 5) continue;
+                    Color coverage = CoverageAt(i);
+                    float weight = Mathf.Max(coverage.r, Mathf.Max(coverage.g, coverage.b));
+                    covered += weight;
+                    if (IsDarkVisible(pixels[i])) black += weight;
+                }
+                if (black * 2 <= covered)
+                {
+                    blackIsArtwork |= covered > 0;
+                    if (image)
+                    {
+                        sampled = DiscAverage((Texture2D)image, maxSize,
+                            source.GetTextureScale(textureName), source.GetTextureOffset(textureName));
+                        capLinear = LinearProduct(sampled, tint);
+                        amount = Mathf.Clamp01(blend * sampled.a * tint.a);
+                    }
+                    report?.Add(Severity.Info, "LILTOON_MATCAP_SAMPLE", source.name,
+                        $"{textureName}: blackShareUnderMatcap={(covered > 0 ? black / covered : 0):F4}。" +
+                        "MatCapの範囲の大半が黒ではないため、黒い部分には代表色ではなくMatCapの平均の明るさを加えます。");
+                }
+            }
             var beforeLayer = requireFullCoverage ? (Color32[])pixels.Clone() : null;
             bool uncovered = false;
             for (int i = 0; i < pixels.Length; i++)
             {
                 if (pixels[i].a <= 5) continue;
-                var uv = new Vector2((i % mainWidth + .5f) / mainWidth, (i / mainWidth + .5f) / mainHeight);
-                if (hasMaskTexture) uv = Vector2.Scale(uv, maskScale) + maskOffset;
-                Color coverage = hasMaskTexture
-                    ? FastPixelUtility.SampleTextureLinear(maskPixels, maskW, maskH, wrapU, wrapV,
-                        filter, uv.x, uv.y)
-                    : Color.white;
+                Color coverage = CoverageAt(i);
                 float maskPeak = Mathf.Max(coverage.r, Mathf.Max(coverage.g, coverage.b));
                 if (maskPeak <= 0.0001f) continue;
                 // lilToon's _MatCapMainStrength multiplies by fd.albedo, which is saved
@@ -1092,6 +1130,69 @@ namespace AvatarTransmute
                 for (int c = 0; c < chunks; c++) { visible += rVis[c]; dark += rDark[c]; }
             }
             return visible == 0 ? 0 : (float)dark / visible;
+        }
+
+        // Average look on black over all view directions of a sphere, whose normals fill the disc evenly.
+        // The average is taken as displayed: a linear one would turn black gray for a small, bright highlight.
+        internal static Color DiscAverage(Texture2D texture, int maxSize, Vector2 scale, Vector2 offset) =>
+            DiscAverage(texture, maxSize, scale, offset, FastPixelUtility.WorkingColorSpaceIsLinear);
+
+        // workingLinear is explicit so tests can cover both spaces without changing the project setting.
+        internal static Color DiscAverage(Texture2D texture, int maxSize, Vector2 scale, Vector2 offset,
+            bool workingLinear)
+        {
+            const int steps = 128;
+            var pixels = TextureEncoder.ReadPixels(texture, Mathf.Min(256, Mathf.Max(4, maxSize)), false,
+                out int width, out int height);
+            Color[] alternate = null;
+            if (workingLinear != FastPixelUtility.WorkingColorSpaceIsLinear)
+            {
+                // SampleTextureLinear follows the project space, so convert the texels for the requested one.
+                alternate = new Color[pixels.Length];
+                for (int i = 0; i < pixels.Length; i++)
+                {
+                    Color32 pixel = pixels[i];
+                    alternate[i] = workingLinear
+                        ? FastPixelUtility.ToLinear(pixel)
+                        : new Color(pixel.r * (1f / 255f), pixel.g * (1f / 255f),
+                            pixel.b * (1f / 255f), pixel.a * (1f / 255f));
+                }
+            }
+            double r = 0, g = 0, b = 0, a = 0;
+            int count = 0;
+            for (int y = 0; y < steps; y++)
+                for (int x = 0; x < steps; x++)
+                {
+                    var normal = new Vector2((x + .5f) / steps * 2 - 1, (y + .5f) / steps * 2 - 1);
+                    if (normal.sqrMagnitude > 1) continue;
+                    var uv = (Vector2.Scale(normal, scale) + offset) * .5f + Vector2.one * .5f;
+                    Color color = alternate == null
+                        ? FastPixelUtility.SampleTextureLinear(pixels, width, height,
+                            TextureWrapMode.Repeat, TextureWrapMode.Repeat, FilterMode.Bilinear, uv.x, uv.y)
+                        : FastPixelUtility.SampleBilinearFloat(alternate, width, height,
+                            TextureWrapMode.Repeat, TextureWrapMode.Repeat, uv.x, uv.y);
+                    Color premultiplied = new Color(color.r * color.a, color.g * color.a, color.b * color.a);
+                    // Working values are display-encoded only in a gamma project.
+                    Color shown = workingLinear ? premultiplied.gamma : premultiplied;
+                    r += shown.r; g += shown.g; b += shown.b;
+                    a += color.a;
+                    count++;
+                }
+            if (a <= 0) return Color.clear;
+            float alpha = (float)(a / count);
+            float averageR = (float)(r / count);
+            float averageG = (float)(g / count);
+            float averageB = (float)(b / count);
+            if (!workingLinear)
+            {
+                Color display = new Color(averageR / alpha, averageG / alpha, averageB / alpha);
+                display.a = alpha;
+                return display;
+            }
+            Color light = new Color(averageR, averageG, averageB).linear;
+            Color average = new Color(light.r / alpha, light.g / alpha, light.b / alpha).gamma;
+            average.a = alpha;
+            return average;
         }
 
         private static Color Representative(Texture texture, int maxSize, Color? tint = null)

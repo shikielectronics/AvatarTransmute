@@ -18,6 +18,11 @@ namespace AvatarTransmute
             { "tab.optimize", new[] { "軽量化コピー", "Optimize Copy", "轻量化副本", "最佳化副本", "최적화 사본" } },
             { "tab.export", new[] { "VRM出力", "Export VRM", "导出 VRM", "匯出 VRM", "VRM 내보내기" } },
             { "tab.help", new[] { "API・説明", "API & Help", "API 与说明", "API 與說明", "API 및 도움말" } },
+            { "finding.BUILD_PROCESSOR", new[] { "MA衣装を反映してください", "Apply MA outfits", "请应用 MA 服装", "請套用 MA 服裝", "MA 의상을 반영하세요" } },
+            { "finding.AUTO_PHYSICS_BAKE_REQUIRED", new[] { "MA衣装を反映してください", "Apply MA outfits", "请应用 MA 服装", "請套用 MA 服裝", "MA 의상을 반영하세요" } },
+            { "finding.OUTFIT_NDMF_REQUIRED", new[] { "MA衣装を反映してください", "Apply MA outfits", "请应用 MA 服装", "請套用 MA 服裝", "MA 의상을 반영하세요" } },
+            { "finding.CUSTOM_EXPRESSION_MA_UNPROCESSED", new[] { "MA衣装を反映してください", "Apply MA outfits", "请应用 MA 服装", "請套用 MA 服裝", "MA 의상을 반영하세요" } },
+            { "finding.NDMF_BAKE_REQUIRED", new[] { "未処理の設定があります", "Some settings still need to be applied", "存在尚未应用的设置", "存在尚未套用的設定", "아직 적용되지 않은 설정이 있습니다" } },
             { "finding.FINAL_SPRING_COLLIDER_BINDINGS", new[] { "最終Springのコライダー割当", "Final SpringBone collider bindings", "最终 SpringBone 碰撞体绑定", "最終 SpringBone 碰撞體綁定", "최종 SpringBone 콜라이더 바인딩" } },
             { "finding.ROUNDTRIP_SPRING_MAP", new[] { "再読込時のSpring対応", "Reimported SpringBone mapping", "重新导入的 SpringBone 映射", "重新匯入的 SpringBone 對應", "다시 가져온 SpringBone 매핑" } },
             { "finding.SPRING_NO_COLLIDERS", new[] { "Springに有効な衝突対象がありません", "SpringBone has no valid colliders", "SpringBone 没有有效的碰撞体", "SpringBone 沒有有效的碰撞體", "SpringBone에 유효한 콜라이더가 없습니다" } },
@@ -36,6 +41,7 @@ namespace AvatarTransmute
             { "finding.EXPORT_SUBMESH", new[] { "出力するサブメッシュの情報", "Exported submesh details", "导出子网格的信息", "匯出子網格的資訊", "내보낸 서브메시 정보" } },
             { "finding.PHYSICS_SETTING_NOT_REPRODUCED", new[] { "再現できない物理設定があります", "Some physics settings cannot be reproduced", "部分物理设置无法还原", "部分物理設定無法重現", "재현할 수 없는 물리 설정이 있습니다" } },
             { "finding.MATERIAL_LILTOON_CONVERTED", new[] { "lilToon材質を変換しました", "lilToon material was converted", "lilToon 材质已转换", "lilToon 材質已轉換", "lilToon 머티리얼을 변환했습니다" } },
+            { "finding.LILTOON_DERIVATIVE_FEATURES", new[] { "拡張lilToonの独自機能は再現していません", "Custom lilToon features are not reproduced", "未还原自定义 lilToon 的独有功能", "未還原自訂 lilToon 的獨有功能", "커스텀 lilToon의 고유 기능은 재현되지 않습니다" } },
             { "finding.LILTOON_SPECIAL_COLOR_COVERAGE", new[] { "特殊色の合成範囲", "Special color coverage", "特殊颜色覆盖范围", "特殊顏色覆蓋範圍", "특수 색상 적용 범위" } },
             { "finding.LILTOON_COLOR_SOURCE", new[] { "元のlilToon色設定", "Source lilToon color settings", "原始 lilToon 颜色设置", "原始 lilToon 顏色設定", "원본 lilToon 색상 설정" } },
             { "finding.BAKED_RGB_RANGE", new[] { "合成画像のRGB範囲", "Baked image RGB range", "烘焙图像的 RGB 范围", "烘焙影像的 RGB 範圍", "베이크된 이미지 RGB 범위" } },
@@ -47,6 +53,8 @@ namespace AvatarTransmute
             { "finding.LILTOON_LIGHT_MINIMUM_APPROXIMATED", new[] { "lilToonの最低照度を標準発光で小さく近似しました", "lilToon minimum light was approximated with standard emission", "已用标准自发光小幅近似 lilToon 最低照度", "已用標準自發光小幅近似 lilToon 最低照度", "표준 자발광으로 lilToon 최소 조도를 약하게 근사했습니다" } },
             { "finding.VRM0_LIGHT_COLOR_ATTENUATION_APPROXIMATED", new[] { "VRM 0.xで光源色の影響を近似しました", "Light color influence was approximated in VRM 0.x", "VRM 0.x 已近似光源颜色的影响", "VRM 0.x 已近似光源顏色的影響", "VRM 0.x에서 광원 색상 영향을 근사했습니다" } },
 
+            { "finding.LILTOON_OUTLINE_DELETE_MESH_SPLIT", new[] { "輪郭線を消す部分を別の材質に分けました", "Faces without an outline were moved to a separate material", "已将不显示轮廓线的部分拆分为单独的材质", "已將不顯示輪廓線的部分拆分為單獨的材質", "윤곽선이 없는 부분을 별도의 머티리얼로 분리했습니다" } },
+            { "finding.LILTOON_OUTLINE_DELETE_MESH_OMITTED", new[] { "この材質の輪郭線を出力しませんでした", "The outline of this material was not exported", "未导出此材质的轮廓线", "未匯出此材質的輪廓線", "이 머티리얼의 윤곽선을 내보내지 않았습니다" } },
             { "finding.LILTOON_SHADE_APPROXIMATION", new[] { "lilToonの影を近似変換しました", "lilToon shading was approximated", "lilToon 阴影已近似转换", "lilToon 陰影已近似轉換", "lilToon 셰이딩을 근사 변환했습니다" } },
             { "finding.ROUNDTRIP_MATERIAL", new[] { "再読込した材質の情報", "Reimported material details", "重新导入的材质信息", "重新匯入的材質資訊", "다시 가져온 머티리얼 정보" } },
             { "finding.ROUNDTRIP_SOURCE_MATERIAL", new[] { "元の材質と出力材質の対応", "Source to exported material mapping", "原始材质与导出材质的对应关系", "原始材質與匯出材質的對應關係", "원본 머티리얼과 내보낸 머티리얼의 대응" } },
@@ -97,7 +105,8 @@ namespace AvatarTransmute
             { "bake.description", new[] { "Weightが0以外で、VRM表情に割り当てられていないBlendShapeをベースメッシュへ焼き込みます。靴・衣装合わせなど、ワールド側でWeightが初期化されても維持したい体型補正向けです。元のUnityメッシュは変更しません。", "Bake nonzero BlendShapes that are not assigned to VRM expressions into the base mesh. This preserves body adjustments such as shoe or clothing fit even if the world resets weights. The original Unity mesh is unchanged.", "将权重非零且未分配给 VRM 表情的 BlendShape 烘焙到基础网格。这可保留鞋子或服装的体型调整，即使世界重置权重也不会丢失。不会更改原始 Unity 网格。", "將權重非零且未分配給 VRM 表情的 BlendShape 烘焙到基礎網格。這可保留鞋子或服裝的體型調整，即使世界重置權重也不會遺失。不會更改原始 Unity 網格。", "가중치가 0이 아니고 VRM 표정에 할당되지 않은 BlendShape를 기본 메시에 베이크합니다. 신발이나 의상 핏 같은 체형 보정은 월드에서 가중치를 초기화해도 유지됩니다. 원본 Unity 메시는 변경되지 않습니다." } },
             { "bake.shape", new[] { "{0}  ({1:F1}%) をベース形状へ焼き込む", "Bake {0}  ({1:F1}%) into the base shape", "将 {0}  ({1:F1}%) 烘焙到基础形状", "將 {0}  ({1:F1}%) 烘焙到基礎形狀", "{0}  ({1:F1}%)을 기본 형태에 베이크" } },
             { "bake.expression", new[] { "VRM表情に割り当て済みのため、表情として保持します。", "Already assigned to a VRM expression; preserved as an expression.", "已分配给 VRM 表情，将作为表情保留。", "已分配給 VRM 表情，將作為表情保留。", "VRM 표정에 이미 할당되어 표정으로 유지됩니다." } },
-            { "bake.unsupported", new[] { "複数フレーム、または不正なフレーム重みのため自動焼き込み対象外です。", "Excluded from automatic baking because it has multiple frames or invalid frame weights.", "由于包含多个帧或帧权重无效，已排除自动烘焙。", "由於包含多個影格或影格權重無效，已排除自動烘焙。", "여러 프레임 또는 잘못된 프레임 가중치 때문에 자동 베이크 대상에서 제외되었습니다." } },
+            { "bake.unsupported", new[] { "不正なフレーム重みのため自動焼き込み対象外です。", "Excluded from automatic baking because it has invalid frame weights.", "由于帧权重无效，已排除自动烘焙。", "由於影格權重無效，已排除自動烘焙。", "잘못된 프레임 가중치 때문에 자동 베이크 대상에서 제외되었습니다." } },
+            { "bake.multi_frame", new[] { "複数フレームのため、現在の形を反映したうえで BlendShape としても残します。", "Because it has multiple frames, its current shape is applied and it is also kept as a blend shape.", "由于包含多个帧，会应用当前形状，并同时保留为 BlendShape。", "由於包含多個影格，會套用目前形狀，並同時保留為 BlendShape。", "여러 프레임이므로 현재 형태를 반영하고 BlendShape로도 남깁니다." } },
             { "bake.empty", new[] { "現在Weightが0以外のBlendShapeはありません。", "No BlendShapes currently have a nonzero weight.", "当前没有权重非零的 BlendShape。", "目前沒有權重非零的 BlendShape。", "현재 가중치가 0이 아닌 BlendShape가 없습니다." } },
         };
         private static string cachedSetting;
@@ -345,6 +354,7 @@ LILTOON_BUMP2ND_BAKED
 LILTOON_BUMP2ND_SKIPPED
 LILTOON_COLOR_SOURCE
 LILTOON_COLORS_BAKED
+LILTOON_DERIVATIVE_FEATURES
 LILTOON_EMISSION_BAKED
 LILTOON_LIGHT_LIMIT_COMPENSATED
 LILTOON_LIGHT_MINIMUM_APPROXIMATED
@@ -358,6 +368,8 @@ LILTOON_MATCAP_SOURCE
 LILTOON_METALLIC_DIFFUSE_ATTENUATED
 LILTOON_OUTLINE_APPROXIMATION
 LILTOON_OUTLINE_COLOR_APPROXIMATION
+LILTOON_OUTLINE_DELETE_MESH_SPLIT
+LILTOON_OUTLINE_DELETE_MESH_OMITTED
 LILTOON_OUTLINE_EXPORTED
 LILTOON_REFLECTION_BASE_FALLBACK
 LILTOON_REFLECTION_SOURCE
@@ -443,6 +455,15 @@ NORMALS
 NULL_MATERIAL
 OPTIONAL_NDMF_APPLIED
 ORPHAN_ARMATURE_REMOVED
+OUTFIT_APPLIED
+OUTFIT_BONE_MISMATCH
+OUTFIT_MOVED
+OUTFIT_NDMF_REQUIRED
+OUTFIT_NOT_FOUND
+OUTFIT_PREFAB_MISSING
+OUTFIT_PREFAB_SETUP
+OUTFIT_PRIORITY_APPLIED
+OUTFIT_SETUP_FAILED
 ORPHAN_ARMATURE_SCAN_SKIPPED
 ORPHAN_ARMATURE_SUMMARY
 OUTPUT_EXCEPTION
@@ -481,6 +502,7 @@ REST_COLLISION_CHECK
 REST_COLLISION_OVERLAP
 REST_POSE
 ROOT_SCALE
+ROOT_SCALE_APPLIED
 ROUNDTRIP_BINDINGS
 ROUNDTRIP_CLUSTER_MATERIALS
 ROUNDTRIP_CLUSTER_NODES

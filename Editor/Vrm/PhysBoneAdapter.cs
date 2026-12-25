@@ -306,6 +306,12 @@ namespace AvatarTransmute
                     if (Vrm.Vrm0Spec.Vrm1SpecSprings.WritesSpecData(options) && source.IsVrc)
                         spring[Vrm.Vrm0Spec.Vrm0SpecSecondaryAnimation.SpringProperty] =
                             Vrm.Vrm0Spec.Vrm0SpecSecondaryAnimation.SpringData(source);
+                    if (options.vrmVersion == VrmSpecVersion.Vrm0)
+                    {
+                        double terminalWeight = 0;
+                        skinInfluence.TryGetValue(last, out terminalWeight);
+                        spring["transmuteTerminalTipVisible"] = !hasSyntheticTail && terminalWeight > 1e-6;
+                    }
                     if (options.targetPlatform == TargetPlatform.Cluster)
                     {
                         spring["transmuteManual"] = source.manual != null;

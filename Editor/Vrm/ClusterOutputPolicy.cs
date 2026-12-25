@@ -294,16 +294,54 @@ namespace AvatarTransmute
                 }
             else if (token is JArray array) foreach (var child in array) VisitNodeReferences(child, action);
         }
-        internal static void Validate(JObject json, long bytes, AvatarReport report, VrmSpecVersion version)
+        private static void CountMeshes(JObject json, out long triangles, out int primitives)
         {
             var meshes = json["meshes"] as JArray ?? new JArray();
             var accessors = (JArray)json["accessors"];
-            long triangles = 0; int primitives = 0;
+            triangles = 0; primitives = 0;
             // インスタンスの数も含めた描画三角形数を検査する。
             foreach (var node in (JArray)json["nodes"])
                 if (node["mesh"] != null)
                     foreach (var primitive in (JArray)meshes[(int)node["mesh"]]["primitives"])
                     { primitives++; triangles += (long)accessors[(int)primitive["indices"]]["count"] / 3; }
+        }
+
+        internal static void ReportGeneralLimits(JObject json, long bytes, VrmSpecVersion version, AvatarReport report)
+        {
+            if (version != VrmSpecVersion.Vrm1) return;
+            CountMeshes(json, out long triangles, out int primitives);
+            var nodes = (JArray)json["nodes"];
+            var physics = json["extensions"]?["VRMC_springBone"];
+            var exceeded = new List<string>();
+            AddGeneralLimit(exceeded, "ui.next.cluster_limit_polygon", triangles, ClusterPreset.MaxTrianglesVrm1);
+            AddGeneralLimit(exceeded, "ui.next.cluster_limit_submesh", primitives, ClusterPreset.MaxSubMeshesVrm1);
+            AddGeneralLimit(exceeded, "ui.next.cluster_limit_material", ((JArray)json["materials"]).Count,
+                ClusterPreset.MaxMaterialsVrm1);
+            AddGeneralLimit(exceeded, "ui.next.cluster_limit_node", nodes.Count, ClusterPreset.MaxNodesVrm1);
+            AddGeneralLimit(exceeded, "ui.next.cluster_limit_springbone",
+                (physics?["springs"] as JArray ?? new JArray()).Sum(s => ((JArray)s["joints"]).Count),
+                ClusterPreset.MaxSpringJointsVrm1);
+            AddGeneralLimit(exceeded, "ui.next.cluster_limit_collider",
+                (physics?["colliders"] as JArray ?? new JArray()).Count, ClusterPreset.MaxCollidersVrm1);
+            AddGeneralLimit(exceeded, "ui.next.cluster_limit_constraint",
+                nodes.Count(n => n["extensions"]?["VRMC_node_constraint"] != null), ClusterPreset.MaxConstraintsVrm1);
+            if (bytes >= 0)
+                AddGeneralLimit(exceeded, "ui.next.cluster_limit_bytes", bytes, ClusterPreset.MaxBytes);
+            if (exceeded.Count == 0) return;
+            report.Add(Severity.Info, "CLUSTER_GENERAL_LIMIT", "",
+                Localizer.Format("ui.next.cluster_general_limit_message",
+                    string.Join(Localizer.Get("ui.next.cluster_limit_separator"), exceeded)));
+        }
+
+        private static void AddGeneralLimit(List<string> exceeded, string labelKey, long value, long max)
+        {
+            if (value <= max) return;
+            exceeded.Add(Localizer.Format("ui.next.cluster_limit_item", Localizer.Get(labelKey), value, max));
+        }
+
+        internal static void Validate(JObject json, long bytes, AvatarReport report, VrmSpecVersion version)
+        {
+            CountMeshes(json, out long triangles, out int primitives);
             if (version == VrmSpecVersion.Vrm0)
             {
                 // clusterはVRM 0.xに対して25 material/subMesh・200 SpringJoint等の公開hard limitを設けていない。

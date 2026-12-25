@@ -149,7 +149,7 @@ namespace AvatarTransmute
                     float rawCutoff = material.HasProperty("_Cutoff")
                         ? material.GetFloat("_Cutoff") : MaterialAlphaPolicy.DefaultCutoff;
                     if (description.alpha == "MASK" && MaterialAlphaPolicy.NeedsSoftTransparency(
-                            material.shader ? material.shader.name : string.Empty, rawCutoff))
+                            LilShaderIdentity.NameOf(material), rawCutoff))
                         description.alpha = "BLEND";
                     string automatic = description.alpha == "MASK" ? F("mat_auto_cutout", description.cutoff)
                         : T(description.alpha == "BLEND" ? "mat_auto_blend" :

@@ -606,8 +606,12 @@ namespace AvatarTransmute
             private readonly GameObject avatar;
             private readonly AvatarReport appearance = new AvatarReport();
             private readonly VrmExportStagedState state = new VrmExportStagedState();
+            private readonly string absolutePath;
+            private VrmExportOptions options;
+            private AvatarTransmuteApi.PreparedNdmfInput preparedNdmf;
             private GameObject prepared;
             private IEnumerator<VrmExportStep> iterator;
+            private bool initialized;
             private byte[] bytes;
             private Exception failure;
             private float progress;
@@ -630,26 +634,33 @@ namespace AvatarTransmute
                         nameof(absolutePath));
                 if (requireNoExistingFile && File.Exists(absolutePath))
                     throw new IOException("既存ファイルを上書きしません: " + absolutePath);
-                var options = CloneOptionsWithPreviewMeta(avatar, exportOptions, version);
-                prepared = VrcInitialState.Prepare(avatar, options.applyVrcInitialState, appearance,
-                    options.parameterOverrides, true);
-                var root = prepared ?? avatar;
-                try
-                {
-                    iterator = VrmExporter.ExportStaged(root, options, absolutePath, appearance,
-                        null, null, null, state, false);
-                }
-                catch
-                {
-                    var copy = prepared;
-                    prepared = null;
-                    if (copy && !ReferenceEquals(copy, avatar))
-                    {
-                        try { Object.DestroyImmediate(copy); }
-                        catch (Exception) { }
-                    }
-                    throw;
-                }
+                this.absolutePath = absolutePath;
+                options = CloneOptionsWithPreviewMeta(avatar, exportOptions, version);
+                // Keep the cheap non-NDMF path synchronous (existing preview contract); defer NDMF
+                // baking to Step so it can be driven slice by slice by the preview cache.
+                if (!NeedsNdmfPreparation(avatar, options)) Initialize();
+            }
+
+            private static bool NeedsNdmfPreparation(GameObject avatar, VrmExportOptions options) =>
+                avatar && AvatarTransmuteApi.AppliesExternalNdmf(avatar, options);
+
+            private void Initialize()
+            {
+                initialized = true;
+                var requested = options;
+                preparedNdmf = AvatarTransmuteApi.PrepareConditionalNdmf(avatar, requested.ndmfPcPlatform,
+                    requested.autoBakeModularAvatar, requested.materialRules,
+                    default(CancellationToken), requested.optimizationMethod, false, requested);
+                options = AvatarTransmuteApi.ForPreparedInput(avatar, preparedNdmf, requested);
+                if (preparedNdmf.temporary)
+                    NdmfReferenceGuard.Check(avatar, preparedNdmf.input,
+                        NdmfReferenceGuard.ExportReferences(options), preparedNdmf.modularAvatar);
+                var input = preparedNdmf.input;
+                prepared = VrcInitialState.PrepareWithOptions(input, options.applyVrcInitialState, appearance,
+                    options, true, preparedNdmf.outfitApplication?.applied);
+                var root = prepared ?? input;
+                iterator = VrmExporter.ExportStaged(root, options, absolutePath, appearance,
+                    null, null, null, state, false);
             }
 
             internal override float Progress => Mathf.Clamp01(progress);
@@ -667,6 +678,17 @@ namespace AvatarTransmute
             private bool StepCore(double budgetSeconds)
             {
                 if (complete || disposed) return true;
+                if (canceled) { FailCanceled(); return true; }
+                if (!initialized)
+                {
+                    try { Initialize(); }
+                    catch (Exception exception)
+                    {
+                        failure = exception;
+                        complete = true;
+                        return true;
+                    }
+                }
                 if (canceled) { FailCanceled(); return true; }
                 // A GLB build started in an earlier slice owns the iterator's current step.
                 // Do not call MoveNext until its result has been assigned.
@@ -847,6 +869,17 @@ namespace AvatarTransmute
                     catch (Exception exception)
                     {
                         Debug.LogWarning("Avatar Transmute: preview input cleanup failed: " +
+                            exception.GetBaseException().Message);
+                    }
+                }
+                var pendingNdmf = preparedNdmf;
+                preparedNdmf = null;
+                if (pendingNdmf != null)
+                {
+                    try { pendingNdmf.Dispose(); }
+                    catch (Exception exception)
+                    {
+                        Debug.LogWarning("Avatar Transmute: preview NDMF cleanup failed: " +
                             exception.GetBaseException().Message);
                     }
                 }

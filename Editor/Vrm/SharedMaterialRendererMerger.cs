@@ -52,7 +52,7 @@ namespace AvatarTransmute
                 if (options.vrmVersion == VrmSpecVersion.Vrm1 && group[0].skinned)
                     foreach (var candidate in group)
                         SkinBindingRepair.OrderByOutputNode(candidate.skin, nodes);
-                WriteGroup(glb, root, group, nodes, report);
+                WriteGroup(glb, root, group, nodes, materials.OutlineFaces, report);
                 foreach (var candidate in group) consumed.Add(candidate.renderer);
             }
             return consumed;
@@ -176,7 +176,7 @@ namespace AvatarTransmute
         }
 
         private static void WriteGroup(GlbBuilder glb, GameObject root, List<Candidate> group,
-            Dictionary<Transform, int> nodes, AvatarReport report)
+            Dictionary<Transform, int> nodes, OutlineFaceSplitter outlineFaces, AvatarReport report)
         {
             var anchor = group[0];
             var positions = new List<Vector3>();
@@ -185,6 +185,7 @@ namespace AvatarTransmute
             var tangents = new List<Vector4>();
             var colors = new List<Color>();
             var indices = new List<int>();
+            var deletedOutline = new List<bool>();
             var joints = new List<int>();
             var weights = new List<float>();
 
@@ -198,7 +199,11 @@ namespace AvatarTransmute
                 if (anchor.hasColors) colors.AddRange(item.mesh.colors);
                 if (anchor.skinned) AppendWeights(item.skin.weights, joints, weights);
                 for (int sub = 0; sub < item.mesh.subMeshCount; sub++)
-                    foreach (int index in item.mesh.GetTriangles(sub)) indices.Add(checked(index + vertexOffset));
+                {
+                    var triangles = item.mesh.GetTriangles(sub);
+                    foreach (int index in triangles) indices.Add(checked(index + vertexOffset));
+                    deletedOutline.AddRange(outlineFaces.DeletedFaces(anchor.materialId, item.material, item.mesh, triangles));
+                }
             }
             for (int i = 0; i < indices.Count; i += 3)
             {
@@ -227,10 +232,11 @@ namespace AvatarTransmute
 
             var primitive = new JObject {
                 ["attributes"] = MeshAttributePolicy.ForMaterial(attributes, anchor.ignoreVertexColor),
-                ["indices"] = glb.Indices(indices.ToArray()),
+                ["indices"] = outlineFaces.Indices(indices.ToArray(), deletedOutline.ToArray()),
                 ["material"] = anchor.materialId,
                 ["mode"] = 4
             };
+            outlineFaces.Register(primitive, indices.ToArray(), deletedOutline.ToArray());
             var mesh = new JObject {
                 ["name"] = "Merged_" + SafeName(anchor.material ? anchor.material.name : "Material"),
                 ["primitives"] = new JArray(primitive)

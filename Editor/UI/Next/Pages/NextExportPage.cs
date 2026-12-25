@@ -15,6 +15,11 @@ namespace AvatarTransmute
             bool indexOnly = false)
         {
             Heading(root, T("export"), T("desc_export"));
+            root.Add(NextMaFinalizeUi.CreateSuccessBanner(session, "next-export-ma-finalize-success"));
+            var guidance = NextMaFinalizeUi.BuildGuidance(session, "ma_finalize_hint_export",
+                "ma_finalize_hint_export_optional", "next-export-ma-finalize", null, null,
+                "next-export-ma-finalize-button");
+            if (guidance != null) root.Add(guidance);
             var options = new ShikiCard(string.Empty);
             options.Header.style.display = DisplayStyle.None;
             options.AddToClassList("at-next__form");
@@ -99,6 +104,12 @@ namespace AvatarTransmute
                 Stat(stats, "errors", Count(lastOutput.report, Severity.Error).ToString());
                 stats[stats.childCount - 1].AddToClassList("at-next__stat--last");
                 output.Body.Add(stats);
+                foreach (var finding in lastOutput.report.findings.Where(f => f != null && f.code == "CLUSTER_GENERAL_LIMIT"))
+                    output.Body.Add(new ShikiAlert(ShikiAlertVariant.Info, FindingTitle(finding), finding.message)
+                    {
+                        name = "next-export-cluster-general-limit",
+                        tooltip = finding.message
+                    });
             }
             root.Add(output);
         }

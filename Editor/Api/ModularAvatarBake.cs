@@ -281,14 +281,26 @@ namespace AvatarTransmute
         private static Type FindType(string name) => AppDomain.CurrentDomain.GetAssemblies()
             .Select(a => a.GetType(name, false)).FirstOrDefault(t => t != null);
 
+        internal static Action<GameObject> AfterOutfitRemapForTests;
+
         internal static GameObject Run(GameObject source, bool registerUndo = true, bool ndmfPcPlatform = true,
-            Action<bool> platformApplied = null, Action<GameObject> prepareInput = null) =>
-            Run(source, registerUndo, ndmfPcPlatform, platformApplied, out _, prepareInput);
+            Action<bool> platformApplied = null, Action<GameObject> prepareInput = null,
+            VrmExportOptions outfitOptions = null, ModularAvatarOutfits.Application outfitApplication = null) =>
+            Run(source, registerUndo, ndmfPcPlatform, platformApplied, out _, prepareInput, outfitOptions, outfitApplication);
 
         internal static GameObject Run(GameObject source, bool registerUndo, bool ndmfPcPlatform,
-            Action<bool> platformApplied, out GeneratedAssets generatedAssets, Action<GameObject> prepareInput = null)
+            Action<bool> platformApplied, out GeneratedAssets generatedAssets, Action<GameObject> prepareInput = null,
+            VrmExportOptions outfitOptions = null, ModularAvatarOutfits.Application outfitApplication = null) =>
+            Run(source, registerUndo, ndmfPcPlatform, platformApplied, out generatedAssets, prepareInput,
+                outfitOptions, outfitApplication, out _);
+
+        internal static GameObject Run(GameObject source, bool registerUndo, bool ndmfPcPlatform,
+            Action<bool> platformApplied, out GeneratedAssets generatedAssets, Action<GameObject> prepareInput,
+            VrmExportOptions outfitOptions, ModularAvatarOutfits.Application outfitApplication,
+            out NdmfTransformMap transformMap)
         {
             generatedAssets = null;
+            transformMap = null;
             if (!source || !source.scene.IsValid() || EditorUtility.IsPersistent(source))
                 throw new ArgumentException("Hierarchy上のアバタールートを指定してください。");
             if (!source.activeInHierarchy)
@@ -299,7 +311,8 @@ namespace AvatarTransmute
             bool hasModularAvatar = HasModularAvatarComponents(source);
             bool hasMeshia = HasMeshiaComponents(source);
             bool hasAvatarOptimizer = HasAvatarOptimizerComponents(source);
-            if (!hasModularAvatar && !hasMeshia && !hasAvatarOptimizer)
+            bool hasOutfits = ModularAvatarOutfits.HasAnySetting(outfitOptions);
+            if (!hasModularAvatar && !hasMeshia && !hasAvatarOptimizer && !hasOutfits)
                 throw new InvalidOperationException("未処理のMA/Meshia/AAO設定がありません。処理済みコピーはそのまま出力してください。");
             // AAO can merge/remove renderers and blendshapes; its final output takes precedence.
             var meshContracts = hasMeshia && !hasModularAvatar && !hasAvatarOptimizer ? CaptureMeshContracts(source) : null;
@@ -311,12 +324,20 @@ namespace AvatarTransmute
                 .FirstOrDefault(m => m.Name == "ManualProcessAvatar" && m.ReturnType == typeof(GameObject)
                     && m.GetParameters().Length == 2 && m.GetParameters()[0].ParameterType == typeof(GameObject));
             GameObject ndmfInput = UnityEngine.Object.Instantiate(source, source.transform.parent);
+            transformMap = NdmfTransformMap.Capture(source, ndmfInput);
             GeneratedAssets bakeAssets = null;
+            GameObject result = null;
             bool succeeded = false;
             try
             {
                 ndmfInput.name = source.name;
+                RemoveEmptyPipelineManagers(ndmfInput);
                 prepareInput?.Invoke(ndmfInput);
+                if (hasOutfits)
+                {
+                    outfitApplication ??= new ModularAvatarOutfits.Application();
+                    ModularAvatarOutfits.ApplyToNdmfCopy(ndmfInput, outfitOptions, source, outfitApplication);
+                }
                 bool forced = ndmfPcPlatform && ForceVqtPc(ndmfInput);
                 platformApplied?.Invoke(forced);
                 MethodInfo method;
@@ -341,7 +362,7 @@ namespace AvatarTransmute
                         throw new InvalidOperationException("対応するNDMF手動ベイクAPIがありません。MAの公式Manual bakeで処理したコピーを使用してください。");
                     arguments = new object[] { ndmfInput };
                 }
-                var result = InvokeCopy(source, () =>
+                result = InvokeCopy(source, () =>
                 {
                     bakeAssets = AssignUnusedGeneratedPath(ndmfInput, source.name);
                     try
@@ -352,15 +373,46 @@ namespace AvatarTransmute
                     }
                     finally { bakeAssets.CaptureFolderGuid(); }
                 }, registerUndo, meshContracts);
+                if (hasOutfits && outfitApplication != null)
+                {
+                    ModularAvatarOutfits.RemapApplied(outfitApplication, result, transformMap);
+                    AfterOutfitRemapForTests?.Invoke(result);
+                    ModularAvatarOutfits.VerifyApplied(outfitApplication, result, transformMap);
+                }
                 succeeded = true;
-                if (!registerUndo) generatedAssets = bakeAssets;
+                generatedAssets = bakeAssets;
                 return result;
             }
             finally
             {
                 if (ndmfInput) UnityEngine.Object.DestroyImmediate(ndmfInput);
-                if (!succeeded) bakeAssets?.Delete();
+                if (!succeeded)
+                {
+                    if (result && result != source && result.scene.IsValid() && !EditorUtility.IsPersistent(result))
+                        UnityEngine.Object.DestroyImmediate(result);
+                    bakeAssets?.Delete();
+                }
             }
+        }
+
+        // Modular Avatar 1.20.x SyncParameterSequence treats an empty PipelineManager.blueprintId as
+        // present and tries to write the Library/AvatarParameterInfo folder itself, logging an
+        // UnauthorizedAccessException that aborts the bake. The temporary copy does not need the upload
+        // component, so drop it when the blueprint id is empty.
+        internal static void RemoveEmptyPipelineManagers(GameObject input)
+        {
+            var empty = new List<Component>();
+            foreach (var component in input.GetComponentsInChildren<Component>(true))
+            {
+                if (!component || component.GetType().Name != "PipelineManager") continue;
+                using var serialized = new SerializedObject(component);
+                var blueprint = serialized.FindProperty("blueprintId");
+                if (blueprint != null && blueprint.propertyType == SerializedPropertyType.String &&
+                    string.IsNullOrEmpty(blueprint.stringValue))
+                    empty.Add(component);
+            }
+            foreach (var component in empty)
+                if (component) UnityEngine.Object.DestroyImmediate(component);
         }
 
         private static GeneratedAssets AssignUnusedGeneratedPath(GameObject ndmfInput, string sourceName)

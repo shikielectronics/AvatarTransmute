@@ -596,7 +596,7 @@ namespace AvatarTransmute
                 source.rejection = "書き出し材質を取得できません: " + material.name + ": 透過方式が不正です。";
                 return source;
             }
-            string shader = material.shader ? material.shader.name : "";
+            string shader = LilShaderIdentity.NameOf(material);
             string inherited = MaterialAlphaPolicy.Resolve(shader, material.GetTag("RenderType", false, ""),
                 (int)FloatOf(material, "_TransparentMode", 0));
             if (shader.IndexOf("MToon", StringComparison.OrdinalIgnoreCase) >= 0 && material.HasProperty("_AlphaMode"))
@@ -672,7 +672,7 @@ namespace AvatarTransmute
         }
 
         private static bool IsImportedMToon(Source source) => !source.ignoreVertexColor && source.material.shader &&
-            source.material.shader.name.IndexOf("MToon", StringComparison.OrdinalIgnoreCase) >= 0;
+            LilShaderIdentity.NameOf(source.material).IndexOf("MToon", StringComparison.OrdinalIgnoreCase) >= 0;
 
         private static float FloatOf(Material material, string property, float fallback) =>
             material.HasProperty(property) ? material.GetFloat(property) : fallback;

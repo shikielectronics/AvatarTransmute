@@ -25,6 +25,18 @@ namespace AvatarTransmute
             return options.expressions != null && options.expressions.Any(e => e != null && e.rendererId == id && e.blendShape == shape);
         }
 
+        /// <summary>How far expressions move the shape, as a Unity weight; 0 when none uses it.</summary>
+        internal static float LargestExpressionWeight(GameObject root, Renderer renderer, string shape,
+            VrmExportOptions options, PerfectSyncPlan perfectSyncPlan)
+        {
+            if (perfectSyncPlan != null && perfectSyncPlan.MeetsThreshold && perfectSyncPlan.UsesShape(renderer, shape))
+                return BlendShapeFrames.FullWeight;
+            var id = AvatarIds.Of(root.transform, renderer.transform);
+            return (options?.expressions ?? new List<ExpressionBinding>())
+                .Where(e => e != null && e.rendererId == id && e.blendShape == shape)
+                .Select(e => Mathf.Clamp01(e.weight) * BlendShapeFrames.FullWeight).DefaultIfEmpty(0f).Max();
+        }
+
         internal static bool CanBake(Mesh mesh, int index)
         {
             if (!mesh || index < 0 || index >= mesh.blendShapeCount || mesh.GetBlendShapeFrameCount(index) != 1) return false;
@@ -32,8 +44,28 @@ namespace AvatarTransmute
             return !float.IsNaN(frameWeight) && !float.IsInfinity(frameWeight) && Mathf.Abs(frameWeight) > 0.000001f;
         }
 
+        /// <summary>Shapes whose current weight becomes part of the base mesh and which are then dropped.</summary>
         internal static List<int> Baked(GameObject root, Renderer renderer, VrmExportOptions options,
             PerfectSyncPlan perfectSyncPlan = null)
+        {
+            var mesh = AvatarAnalyzer.MeshOf(renderer);
+            return CurrentLook(root, renderer, options, perfectSyncPlan).Where(i => CanBake(mesh, i)).ToList();
+        }
+
+        /// <summary>
+        /// Multi-frame shapes are kept as blend shapes. Their current look cannot be reached on VRM's
+        /// straight line, so it is baked into the base mesh and the kept shape continues from there.
+        /// </summary>
+        internal static List<int> BakedAndKept(GameObject root, Renderer renderer, VrmExportOptions options,
+            PerfectSyncPlan perfectSyncPlan = null)
+        {
+            var mesh = AvatarAnalyzer.MeshOf(renderer);
+            return CurrentLook(root, renderer, options, perfectSyncPlan)
+                .Where(i => !CanBake(mesh, i) && BlendShapeFrames.CanExport(mesh, i)).ToList();
+        }
+
+        private static List<int> CurrentLook(GameObject root, Renderer renderer, VrmExportOptions options,
+            PerfectSyncPlan perfectSyncPlan)
         {
             VrcCustomExpressionImporter.EnsureRegistered(root, options);
             var mesh = AvatarAnalyzer.MeshOf(renderer);
@@ -50,8 +82,7 @@ namespace AvatarTransmute
             {
                 string name = mesh.GetBlendShapeName(i);
                 if (expressionNames.Contains(name) ||
-                    (perfectSyncPlan != null && perfectSyncPlan.MeetsThreshold && perfectSyncPlan.UsesShape(renderer, name)) ||
-                    !CanBake(mesh, i)) continue;
+                    (perfectSyncPlan != null && perfectSyncPlan.MeetsThreshold && perfectSyncPlan.UsesShape(renderer, name))) continue;
                 var rule = rules.LastOrDefault(r => r != null && r.rendererId == id && r.blendShape == name);
                 if (rule == null || rule.bake) result.Add(i);
             }

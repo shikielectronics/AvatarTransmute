@@ -1712,6 +1712,9 @@ namespace AvatarTransmute
             float gravity = TryReadFloat(comp, "gravity", 0.1f);
             Vector3 endpoint = TryReadVector3(comp, "endpointPosition", Vector3.zero);
             List<Transform> ignored = TryReadTransformList(comp, isPortable ? "m_ignoreTransforms" : "ignoreTransforms");
+            // VRChat's InitTransforms only compares children with ignoreTransforms; a root or
+            // ancestor entry does not stop the root from being driven.
+            ignored.RemoveAll(t => !t || t == targetRoot || targetRoot.IsChildOf(t));
 
             return new ReflectedPhysBoneInfo
             {
@@ -1968,6 +1971,7 @@ namespace AvatarTransmute
         private bool directMode;
         private string directOptionsKey;
         private readonly List<Behaviour> directPhysBehaviours = new List<Behaviour>();
+        private readonly List<UnityEngine.Object> directOwnedMeshes = new List<UnityEngine.Object>();
         private Vector3 directBasePosition;
         private bool cacheSubscribed;
         private bool usingSharedCache;
@@ -2284,6 +2288,8 @@ namespace AvatarTransmute
                     throw new InvalidOperationException("The spring preview clone could not be created.");
                 stagedCopy.name = "Avatar Transmute Direct Spring Preview Copy";
                 stagedCopy.hideFlags = HideFlags.HideAndDontSave;
+                // The spring model must see the same transforms as the export.
+                AvatarRootScale.Apply(stagedCopy, directOwnedMeshes);
 
                 // Record originally-enabled PhysBone/Collider behaviours and disable all Behaviours
                 // while under the inactive holder so no avatar scripts Awake/OnEnable.
@@ -3316,6 +3322,8 @@ namespace AvatarTransmute
             directMode = false;
             directOptionsKey = null;
             directPhysBehaviours.Clear();
+            foreach (var mesh in directOwnedMeshes) if (mesh) UnityEngine.Object.DestroyImmediate(mesh);
+            directOwnedMeshes.Clear();
             sourceAvatar = null;
             lastWidth = -1f;
             lastHeight = -1f;

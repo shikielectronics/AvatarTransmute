@@ -14,14 +14,16 @@ namespace AvatarTransmute
     {
         public const string ApiVersion = "3.2";
         /// <summary>package.json の version と一致させる表示用バージョン。</summary>
-        public const string PackageVersion = "2.0.0-beta.2";
+        public const string PackageVersion = "2.0.0-beta.3";
         internal sealed class PreparedNdmfInput : IDisposable
         {
             internal GameObject source, input, temporary;
             internal ModularAvatarBake.GeneratedAssets generatedAssets;
             internal List<ModularAvatarBake.MaterialRuleSlotSnapshot> materialRuleSnapshots;
             internal AvatarReport sourceReport, bakedReport, remapReport;
-            internal bool meshia, aao, modularAvatar, pcForced, pcOption;
+            internal bool meshia, aao, modularAvatar, outfits, pcForced, pcOption;
+            internal ModularAvatarOutfits.Application outfitApplication;
+            internal NdmfTransformMap transformMap;
             internal AvatarOptimizationMethod method;
             public void Dispose()
             {
@@ -36,18 +38,31 @@ namespace AvatarTransmute
                     generatedAssets?.Delete();
                     generatedAssets = null;
                     materialRuleSnapshots = null;
+                    outfitApplication = null;
                 }
             }
+        }
+
+        internal static bool AppliesExternalNdmf(GameObject avatar, VrmExportOptions options)
+        {
+            var method = AvatarOptimizationMethodAdapter.Normalize(
+                options?.optimizationMethod ?? AvatarOptimizationMethod.Legacy);
+            bool hasModularAvatar = (avatar && ModularAvatarBake.HasModularAvatarComponents(avatar)) ||
+                                    ModularAvatarOutfits.HasAnySetting(options);
+            bool hasMeshia = avatar && ModularAvatarBake.HasMeshiaComponents(avatar);
+            bool hasAao = avatar && ModularAvatarBake.HasAvatarOptimizerComponents(avatar);
+            return AvatarOptimizationMethodAdapter.ShouldApplyExternalNdmf(method, hasModularAvatar, hasMeshia, hasAao,
+                options == null || options.autoBakeModularAvatar);
         }
 
         // Meshia/AAO, and MA when autoBakeModularAvatar is set, are applied to a temporary copy before
         // export. MA renames merged objects on every bake, so user references into MA-generated objects
         // are verified by NdmfReferenceGuard and reported instead of silently missing.
-        private static PreparedNdmfInput PrepareConditionalNdmf(GameObject avatar, bool pcPlatform = true,
+        internal static PreparedNdmfInput PrepareConditionalNdmf(GameObject avatar, bool pcPlatform = true,
             bool bakeModularAvatar = false, IEnumerable<MaterialConversionRule> materialRules = null,
             CancellationToken cancellationToken = default(CancellationToken),
             AvatarOptimizationMethod method = AvatarOptimizationMethod.Legacy,
-            bool suppressAdoDuringNdmf = false)
+            bool suppressAdoDuringNdmf = false, VrmExportOptions outfitOptions = null)
         {
             var prepared = new PreparedNdmfInput
             {
@@ -57,9 +72,22 @@ namespace AvatarTransmute
             prepared.meshia = ModularAvatarBake.HasMeshiaComponents(avatar);
             prepared.aao = ModularAvatarBake.HasAvatarOptimizerComponents(avatar);
             prepared.modularAvatar = ModularAvatarBake.HasModularAvatarComponents(avatar);
-            if (!AvatarOptimizationMethodAdapter.ShouldApplyExternalNdmf(prepared.method, prepared.modularAvatar,
-                    prepared.meshia, prepared.aao, bakeModularAvatar))
+            bool hasOutfits = ModularAvatarOutfits.HasAnySetting(outfitOptions);
+            prepared.outfits = hasOutfits;
+            if (hasOutfits) prepared.outfitApplication = new ModularAvatarOutfits.Application();
+            if (!AvatarOptimizationMethodAdapter.ShouldApplyExternalNdmf(prepared.method,
+                    prepared.modularAvatar || hasOutfits, prepared.meshia, prepared.aao, bakeModularAvatar))
+            {
+                if (hasOutfits)
+                {
+                    ModularAvatarOutfits.ValidateSettings(avatar, outfitOptions, prepared.outfitApplication.report);
+                    prepared.outfitApplication.report.Add(Severity.Warning, "OUTFIT_NDMF_REQUIRED", "",
+                        !bakeModularAvatar
+                            ? "MA衣装を反映してください。確定コピーを作成するか、自動反映（autoBakeModularAvatar）を有効にしてください。"
+                            : "選択中の最適化方式では MA衣装を反映できないため、衣装の指定は適用されません。確定コピーを作成するか、最適化方式を変更してください。");
+                }
                 return prepared;
+            }
             prepared.sourceReport = AvatarAnalyzer.Analyze(avatar);
             prepared.materialRuleSnapshots = ModularAvatarBake.CaptureMaterialRuleSlots(avatar, materialRules);
             try
@@ -70,7 +98,8 @@ namespace AvatarTransmute
                     ? AvatarOptimizationMethodAdapter.SuppressAdoOnWorkingCopy
                     : null;
                 prepared.input = prepared.temporary = ModularAvatarBake.Run(avatar, false, pcPlatform,
-                    forced => prepared.pcForced = forced, out prepared.generatedAssets, prepareInput);
+                    forced => prepared.pcForced = forced, out prepared.generatedAssets, prepareInput,
+                    outfitOptions, prepared.outfitApplication, out prepared.transformMap);
                 cancellationToken.ThrowIfCancellationRequested();
                 prepared.bakedReport = AvatarAnalyzer.Analyze(prepared.input);
                 return prepared;
@@ -87,17 +116,18 @@ namespace AvatarTransmute
             List<Material> missingMaterialReferences = configuredRules.Length == 0
                 ? new List<Material>()
                 : MissingMaterialRuleReferences(avatar, prepared.input, configuredRules);
-            if (!prepared.modularAvatar && missingMaterialReferences.Count == 0) return options;
+            if (!prepared.modularAvatar && !prepared.outfits && missingMaterialReferences.Count == 0) return options;
 
             prepared.remapReport = new AvatarReport();
             var copy = JsonUtility.FromJson<VrmExportOptions>(JsonUtility.ToJson(options));
             var unresolved = ModularAvatarBake.RemapMaterialRules(avatar, prepared.input, copy.materialRules,
                 prepared.materialRuleSnapshots, prepared.remapReport);
-            if (prepared.modularAvatar)
-                NdmfReferenceGuard.Remap(avatar, prepared.input, copy, prepared.remapReport);
+            if (prepared.modularAvatar || prepared.outfits)
+                NdmfReferenceGuard.Remap(avatar, prepared.input, copy, prepared.remapReport, null,
+                    prepared.transformMap);
             // The export can still fail later; keep the remap summary visible in the Console/log.
             foreach (var f in prepared.remapReport.findings) Debug.Log($"[Avatar Transmute] {f.code}: {f.message}");
-            return prepared.modularAvatar || unresolved.Count < missingMaterialReferences.Count ? copy : options;
+            return prepared.modularAvatar || prepared.outfits || unresolved.Count < missingMaterialReferences.Count ? copy : options;
         }
 
         internal static List<Material> MissingMaterialRuleReferences(GameObject source, GameObject effectiveInput,
@@ -136,11 +166,14 @@ namespace AvatarTransmute
         private static void AddNdmfResult(AvatarReport report, PreparedNdmfInput prepared,
             string operation)
         {
-            if (report == null || prepared?.temporary == null) return;
+            if (report == null || prepared == null) return;
+            if (prepared.outfitApplication?.report?.findings != null)
+                report.findings.AddRange(prepared.outfitApplication.report.findings);
+            if (prepared.temporary == null) return;
             AddPlatformResult(report, prepared.pcOption, prepared.pcForced);
             if (prepared.remapReport != null) report.findings.AddRange(prepared.remapReport.findings);
             report.Add(Severity.Info, "OPTIONAL_NDMF_APPLIED", "",
-                $"{(prepared.modularAvatar ? "Modular Avatar " : "")}{(prepared.meshia ? "Meshia " : "")}{(prepared.aao ? "AAO" : "")}を一時コピー上でNDMF確定してから{operation}しました（元アバターは変更しません）。" +
+                $"{(prepared.modularAvatar ? "Modular Avatar " : "")}{(prepared.outfits ? "MA衣装 " : "")}{(prepared.meshia ? "Meshia " : "")}{(prepared.aao ? "AAO" : "")}を一時コピー上でNDMF確定してから{operation}しました（元アバターは変更しません）。" +
                 $"三角形 {prepared.sourceReport.triangles:N0} → {prepared.bakedReport.triangles:N0}。" +
                 "Avatar Transmute側の追加軽量化は、この確定済みMeshを入力にします。");
         }
@@ -246,12 +279,13 @@ namespace AvatarTransmute
             try {
                 using (var prepared = PrepareConditionalNdmf(avatar, options?.ndmfPcPlatform ?? true,
                            options?.autoBakeModularAvatar ?? true, options?.materialRules,
-                           method: options?.optimizationMethod ?? AvatarOptimizationMethod.Legacy))
+                           method: options?.optimizationMethod ?? AvatarOptimizationMethod.Legacy,
+                           outfitOptions: options))
                 {
                 options = ForPreparedInput(avatar, prepared, options);
                 if (prepared.temporary) NdmfReferenceGuard.Check(avatar, prepared.input, NdmfReferenceGuard.ExportReferences(options), prepared.modularAvatar);
                 var result = BuildVrmPrefabWithScaleRepair(prepared.input,
-                    input => VrmPrefabBuilder.Build(input, options, outputFolder));
+                    input => VrmPrefabBuilder.Build(input, options, outputFolder, prepared.outfitApplication?.applied));
                 AddNdmfResult(result.report, prepared, "VRM 1.0 Prefabを生成");
                 AvatarOptimizationMethodAdapter.AddMethodFindings(prepared.input, result.report,
                     options?.optimizationMethod ?? AvatarOptimizationMethod.Legacy,
@@ -297,10 +331,14 @@ namespace AvatarTransmute
         public static AvatarReport AutoAssignVrc(GameObject avatar, VrmExportOptions options) =>
             WithInitialAppearance(avatar, options, input => AutomaticAssignment.Run(input, options));
 
-        private static AvatarReport WithInitialAppearance(GameObject avatar, VrmExportOptions options, Func<GameObject, AvatarReport> run)
+        private static AvatarReport WithInitialAppearance(GameObject avatar, VrmExportOptions options, Func<GameObject, AvatarReport> run,
+            IList<ModularAvatarOutfits.AppliedState> appliedOutfits = null)
         {
             var appearance = new AvatarReport();
-            var input = VrcInitialState.Prepare(avatar, options?.applyVrcInitialState ?? true, appearance, options?.parameterOverrides);
+            var applied = appliedOutfits ?? (AppliesExternalNdmf(avatar, options)
+                ? null : Array.Empty<ModularAvatarOutfits.AppliedState>());
+            var input = VrcInitialState.PrepareWithOptions(avatar, options?.applyVrcInitialState ?? true, appearance, options,
+                false, applied);
             try
             {
                 var report = run(input);
@@ -314,17 +352,47 @@ namespace AvatarTransmute
         private static readonly List<IAvatarOptimizationPass> Passes =
             new List<IAvatarOptimizationPass>();
         private static bool busy;
+        internal static Action<GameObject> BeforeAnalyzeBakedCopyForTests;
         public static AvatarReport Analyze(GameObject avatar) => Analyze(avatar, null);
         public static AvatarReport Analyze(GameObject avatar, VrmExportOptions options)
         {
-            if (options != null &&
-                AvatarOptimizationMethodAdapter.Normalize(options.optimizationMethod) == AvatarOptimizationMethod.StandaloneAdo)
+            var method = options == null ? AvatarOptimizationMethod.Legacy
+                : AvatarOptimizationMethodAdapter.Normalize(options.optimizationMethod);
+            bool hasOutfits = ModularAvatarOutfits.HasAnySetting(options);
+            if (method == AvatarOptimizationMethod.StandaloneAdo)
+            {
+                var report = WithInitialAppearance(avatar, options, AvatarAnalyzer.Analyze);
+                if (hasOutfits)
+                {
+                    var findings = new AvatarReport();
+                    ModularAvatarOutfits.ValidateSettings(avatar, options, findings);
+                    findings.Add(Severity.Warning, "OUTFIT_NDMF_REQUIRED", "",
+                        "選択中の最適化方式では MA衣装を反映できないため、衣装の指定は解析に反映されません。");
+                    report.findings.AddRange(findings.findings);
+                }
+                return report;
+            }
+            if (!ModularAvatarBake.HasComponents(avatar) && !hasOutfits)
                 return WithInitialAppearance(avatar, options, AvatarAnalyzer.Analyze);
-            if (!ModularAvatarBake.HasComponents(avatar))
-                return WithInitialAppearance(avatar, options, AvatarAnalyzer.Analyze);
+            if (!AppliesExternalNdmf(avatar, options))
+            {
+                var report = WithInitialAppearance(avatar, options, AvatarAnalyzer.Analyze);
+                if (hasOutfits)
+                {
+                    var findings = new AvatarReport();
+                    ModularAvatarOutfits.ValidateSettings(avatar, options, findings);
+                    findings.Add(Severity.Warning, "OUTFIT_NDMF_REQUIRED", "",
+                        options != null && !options.autoBakeModularAvatar
+                            ? "MA衣装を反映してください。確定コピーを作成するか、自動反映（autoBakeModularAvatar）を有効にしてください。"
+                            : "選択中の最適化方式では MA衣装を反映できないため、衣装の指定は解析に反映されません。");
+                    report.findings.AddRange(findings.findings);
+                }
+                return report;
+            }
             var sourceReport = AvatarAnalyzer.Analyze(avatar);
             GameObject baked = null;
             ModularAvatarBake.GeneratedAssets generatedAssets = null;
+            var outfitApplication = hasOutfits ? new ModularAvatarOutfits.Application() : null;
             try
             {
                 bool hasMeshia = ModularAvatarBake.HasMeshiaComponents(avatar);
@@ -335,9 +403,10 @@ namespace AvatarTransmute
                     AvatarOptimizationMethodAdapter.Normalize(options.optimizationMethod) != AvatarOptimizationMethod.Legacy
                     ? AvatarOptimizationMethodAdapter.SuppressAdoOnWorkingCopy : null;
                 baked = ModularAvatarBake.Run(avatar, false, options?.ndmfPcPlatform ?? true,
-                    value => forced = value, out generatedAssets, prepareInput);
-                var report = WithInitialAppearance(baked, options, AvatarAnalyzer.Analyze);
+                    value => forced = value, out generatedAssets, prepareInput, options, outfitApplication);
+                var report = WithInitialAppearance(baked, options, AvatarAnalyzer.Analyze, outfitApplication?.applied);
                 report.avatarName = avatar.name;
+                if (outfitApplication?.report?.findings != null) report.findings.AddRange(outfitApplication.report.findings);
                 AddPlatformResult(report, options?.ndmfPcPlatform ?? true, forced);
                 report.Add(Severity.Info, "NDMF_ANALYSIS_APPLIED", "",
                     $"解析用の一時コピーへNDMF処理を適用しました（MA={(hasModularAvatar ? "あり" : "なし")} / " +
@@ -347,6 +416,7 @@ namespace AvatarTransmute
             }
             catch (Exception e)
             {
+                if (outfitApplication?.report?.findings != null) sourceReport.findings.AddRange(outfitApplication.report.findings);
                 sourceReport.Add(Severity.Error, "NDMF_ANALYSIS_FAILED", "",
                     "NDMF処理後の状態を解析できませんでした: " + e.Message);
                 return sourceReport;
@@ -388,9 +458,19 @@ namespace AvatarTransmute
             return OptimizeCopy(avatar, options, CancellationToken.None);
         }
 
+        public static OptimizationResult OptimizeCopy(GameObject avatar,
+            OptimizationOptions options, VrmExportOptions exportOptions)
+        {
+            return OptimizeCopy(avatar, options, exportOptions, CancellationToken.None);
+        }
+
         /// <summary>最適化コピーを生成します。CancellationTokenは各最適化Pass境界で確認されます。</summary>
         public static OptimizationResult OptimizeCopy(GameObject avatar,
-            OptimizationOptions options, CancellationToken cancellationToken)
+            OptimizationOptions options, CancellationToken cancellationToken) =>
+            OptimizeCopy(avatar, options, null, cancellationToken);
+
+        public static OptimizationResult OptimizeCopy(GameObject avatar,
+            OptimizationOptions options, VrmExportOptions exportOptions, CancellationToken cancellationToken)
         {
             if (options == null) throw new ArgumentNullException(nameof(options));
             Enter();
@@ -410,6 +490,9 @@ namespace AvatarTransmute
                         throw new InvalidOperationException(
                             "Standalone ADO は専用コピー上でのみ実行できます。入力に未処理の " +
                             string.Join(" / ", pending) + " 設定があります。処理済みコピーを作成・選択してください。");
+                    if (ModularAvatarOutfits.HasAnySetting(exportOptions))
+                        throw new InvalidOperationException(
+                            "Standalone ADO の軽量化コピーでは MA 衣装の指定を適用できません。先に「MA衣装を反映」で確定コピーを作成するか、NDMF方式で軽量化してください。");
                     var adoResult = OptimizeCopyWithStandaloneAdo(avatar, options, cancellationToken);
                     Notify(new OperationEvent { operation = "optimize", source = avatar,
                                                 output = adoResult.avatar, outputPath = adoResult.prefabPath,
@@ -419,12 +502,14 @@ namespace AvatarTransmute
                 var effectiveMethod = requestedMethod == AvatarOptimizationMethod.StandaloneAdo
                     ? AvatarOptimizationMethod.Legacy : requestedMethod;
                 // The optimized copy is a persistent result, so MA stays an explicit bake here.
-                using (var prepared = PrepareConditionalNdmf(avatar, options?.ndmfPcPlatform ?? true, false,
-                           cancellationToken: cancellationToken, method: effectiveMethod))
+                bool bakeOutfits = exportOptions != null && exportOptions.autoBakeModularAvatar;
+                using (var prepared = PrepareConditionalNdmf(avatar, options?.ndmfPcPlatform ?? true, bakeOutfits,
+                           cancellationToken: cancellationToken, method: effectiveMethod,
+                           outfitOptions: exportOptions))
                 {
                 cancellationToken.ThrowIfCancellationRequested();
                 if (ModularAvatarBake.HasModularAvatarComponents(prepared.input))
-                    throw new InvalidOperationException("未処理のModular Avatar設定があります。先に『NDMFコピーを作成』を実行してください。");
+                    throw new InvalidOperationException("未処理のModular Avatar設定があります。先に「MA衣装を反映」で確定コピーを作成してください。");
                 if (AvatarOptimizationMethodAdapter.IsExternal(effectiveMethod))
                 {
                     var pending = AvatarOptimizationMethodAdapter.PendingExternalInputs(prepared.input);
@@ -435,7 +520,7 @@ namespace AvatarTransmute
                 }
                 if (prepared.temporary != null && options.decimateSelectedOnly && options.reducePolygons &&
                     options.decimatePolygons && MissingRendererIds(prepared.input, options.decimateRendererIds).Length > 0)
-                    throw new InvalidOperationException("NDMF処理で選択中のRenderer IDが変化しました。NDMFコピーを作成して対象メッシュを選び直してください。");
+                    throw new InvalidOperationException("NDMF処理で選択中のRenderer IDが変化しました。MA衣装を反映した確定コピーを作成して対象メッシュを選び直してください。");
                 if (prepared.temporary)
                 {
                     var ids = (options.meshRules ?? new List<MeshRule>()).Where(rule => rule != null).Select(rule => rule.rendererId)
@@ -462,6 +547,10 @@ namespace AvatarTransmute
                     throw;
                 }
                 AddNdmfResult(result.after, prepared, "追加軽量化");
+                if (prepared.outfitApplication != null && result.avatar)
+                    result.outfitApplication = prepared.outfitApplication;
+                if (result.avatar)
+                    result.transformMap = NdmfTransformMap.Capture(avatar, result.avatar);
                 if (requestedMethod == AvatarOptimizationMethod.StandaloneAdo)
                     result.after.Add(Severity.Warning, "NDMF_ANALYSIS_FAILED", "",
                         "Standalone ADO が利用できないため、内蔵オプティマイザでコピーを作成しました。");
@@ -488,11 +577,19 @@ namespace AvatarTransmute
         }
 
         internal static OptimizeCopyOperation BeginOptimizeCopy(GameObject avatar,
-            OptimizationOptions options, CancellationToken cancellationToken)
+            OptimizationOptions options, CancellationToken cancellationToken) =>
+            BeginOptimizeCopy(avatar, options, null, cancellationToken);
+
+        internal static OptimizeCopyOperation BeginOptimizeCopy(GameObject avatar,
+            OptimizationOptions options, VrmExportOptions exportOptions, CancellationToken cancellationToken)
         {
             if (options == null) throw new ArgumentNullException(nameof(options));
             if (!avatar) throw new ArgumentNullException(nameof(avatar));
             cancellationToken.ThrowIfCancellationRequested();
+            if (ModularAvatarOutfits.HasAnySetting(exportOptions) &&
+                RequiresOutfitFinalizeForOptimizeCopy(avatar, options, exportOptions))
+                throw new InvalidOperationException(
+                    "MA衣装を反映してください。軽量化コピーを作る前に「MA衣装を反映」で確定コピーを作成してください。");
             var requestedMethod = AvatarOptimizationMethodAdapter.Normalize(options.optimizationMethod);
             if (requestedMethod != AvatarOptimizationMethod.StandaloneAdo ||
                 !AvatarOptimizationMethodAdapter.IsStandaloneAdoAvailable() ||
@@ -629,6 +726,7 @@ namespace AvatarTransmute
                 result.after = staged.Report is SHIKI.AvatarOptimization.OptimizationReport report
                     ? AvatarTransmuteOptimizationAdapter.ToAvatarReport(report)
                     : AvatarAnalyzer.Analyze(copy);
+                result.transformMap = NdmfTransformMap.Capture(source, copy);
                 FinalizeStandaloneAdoCopy(result, cancellation.Token);
                 Notify(new OperationEvent
                 {
@@ -974,7 +1072,8 @@ namespace AvatarTransmute
             {
                 yield return 0;
                 prepared = PrepareConditionalNdmf(avatar, options.ndmfPcPlatform,
-                    options.autoBakeModularAvatar, options.materialRules, method: method);
+                    options.autoBakeModularAvatar, options.materialRules, method: method,
+                    outfitOptions: options);
                 var effectiveOptions = ForPreparedInput(avatar, prepared, options);
                 if (prepared.temporary)
                     NdmfReferenceGuard.Check(avatar, prepared.input,
@@ -984,8 +1083,8 @@ namespace AvatarTransmute
                 repairedInput = PreserveScaleRepairInputName(prepared.input, repairedInput);
                 var validatedOptions = JsonUtility.FromJson<VrmExportOptions>(JsonUtility.ToJson(effectiveOptions));
                 var appearance = new AvatarReport();
-                resolvedInput = VrcInitialState.Prepare(repairedInput, validatedOptions.applyVrcInitialState,
-                    appearance, validatedOptions.parameterOverrides);
+                resolvedInput = VrcInitialState.PrepareWithOptions(repairedInput, validatedOptions.applyVrcInitialState,
+                    appearance, validatedOptions, false, prepared.outfitApplication?.applied);
                 AvatarReport rawReport = null;
                 var validation = VrmExporter.ValidateStaged(resolvedInput ?? repairedInput, validatedOptions)
                     .GetEnumerator();
@@ -1120,7 +1219,8 @@ namespace AvatarTransmute
             {
                 ExportProgressContext.SetStage(progress, "export/prepare-ndmf");
                 using (var prepared = PrepareConditionalNdmf(avatar, options?.ndmfPcPlatform ?? true,
-                           options?.autoBakeModularAvatar ?? true, options?.materialRules, method: method))
+                           options?.autoBakeModularAvatar ?? true, options?.materialRules, method: method,
+                           outfitOptions: options))
                 {
                     options = ForPreparedInput(avatar, prepared, options);
                     if (prepared.temporary) NdmfReferenceGuard.Check(avatar, prepared.input, NdmfReferenceGuard.ExportReferences(options), prepared.modularAvatar);
@@ -1222,7 +1322,7 @@ namespace AvatarTransmute
                     ExportProgressContext.SetStage(progress, "export/prepare-ndmf");
                     prepared = PrepareConditionalNdmf(avatar, options.ndmfPcPlatform,
                         options.autoBakeModularAvatar, options.materialRules,
-                        progress.CancellationToken, method);
+                        progress.CancellationToken, method, outfitOptions: options);
                     yield return VrmExportStep.Work;
                     var effectiveOptions = ForPreparedInput(avatar, prepared, options);
                     if (prepared.temporary)
@@ -1471,7 +1571,7 @@ namespace AvatarTransmute
                 ExportProgressContext.SetStage(progress, "export/prepare-ndmf");
                 using (var prepared = PrepareConditionalNdmf(avatar, optimization.ndmfPcPlatform,
                            options.autoBakeModularAvatar, options.materialRules, progress.CancellationToken,
-                           prepareMethod, suppressAdoDuringNdmf))
+                           prepareMethod, suppressAdoDuringNdmf, outfitOptions: options))
                 {
                     options = ForPreparedInput(avatar, prepared, options);
                     if (prepared.temporary)
@@ -1485,7 +1585,8 @@ namespace AvatarTransmute
                     ExportProgressContext.SetStage(progress, "export/optimize");
                     progress.CancellationToken.ThrowIfCancellationRequested();
                     var optimizationInput = PrepareCombinedOptimizationInput(prepared.input, options,
-                        repairedBeforeOptimization, appearanceBeforeOptimization, optimizationInputs);
+                        repairedBeforeOptimization, appearanceBeforeOptimization, optimizationInputs,
+                        prepared.outfitApplication?.applied);
                     optimized = RunOptimizationForExport(optimizationInput, optimization, method,
                         progress.CancellationToken);
                     return ExportPreparedInput(avatar, prepared, options, absolutePath, progress,
@@ -1526,7 +1627,8 @@ namespace AvatarTransmute
         }
 
         private static GameObject PrepareCombinedOptimizationInput(GameObject source, VrmExportOptions options,
-            List<string> repaired, AvatarReport appearance, List<GameObject> transientInputs)
+            List<string> repaired, AvatarReport appearance, List<GameObject> transientInputs,
+            IList<ModularAvatarOutfits.AppliedState> appliedOutfits = null)
         {
             var input = source;
             var repairedInput = NonFiniteScaleRepair.Prepare(input, repaired);
@@ -1536,8 +1638,8 @@ namespace AvatarTransmute
                 transientInputs.Add(repairedInput);
                 input = repairedInput;
             }
-            var resolved = VrcInitialState.Prepare(input, options?.applyVrcInitialState ?? true,
-                appearance, options?.parameterOverrides);
+            var resolved = VrcInitialState.PrepareWithOptions(input, options?.applyVrcInitialState ?? true,
+                appearance, options, false, appliedOutfits);
             if (resolved != input)
             {
                 transientInputs.Add(resolved);
@@ -1635,7 +1737,8 @@ namespace AvatarTransmute
                 if (preAppliedRepair != null && preAppliedRepair.Count > 0)
                     NonFiniteScaleRepair.Report(appearance, preAppliedRepair);
                 if (applyVrcInitialState)
-                    resolved = VrcInitialState.Prepare(input, options.applyVrcInitialState, appearance, options.parameterOverrides);
+                    resolved = VrcInitialState.PrepareWithOptions(input, options.applyVrcInitialState, appearance, options,
+                        false, prepared.outfitApplication?.applied);
                 yield return VrmExportStep.Work;
                 var exportedRoot = resolved ?? input;
                 var inner = VrmExporter.ExportStaged(exportedRoot, options, absolutePath, appearance,
@@ -1713,20 +1816,72 @@ namespace AvatarTransmute
                 finally { busy = false; }
             }
         }
+        internal static bool RequiresOutfitFinalizeForOptimizeCopy(GameObject avatar,
+            OptimizationOptions optimization, VrmExportOptions exportOptions)
+        {
+            if (!ModularAvatarOutfits.HasAnySetting(exportOptions)) return false;
+            var method = AvatarOptimizationMethodAdapter.Normalize(
+                optimization?.optimizationMethod ?? AvatarOptimizationMethod.Legacy);
+            if (method == AvatarOptimizationMethod.StandaloneAdo) return true;
+            bool hasModularAvatar = avatar && ModularAvatarBake.HasModularAvatarComponents(avatar);
+            bool hasMeshia = avatar && ModularAvatarBake.HasMeshiaComponents(avatar);
+            bool hasAao = avatar && ModularAvatarBake.HasAvatarOptimizerComponents(avatar);
+            bool bake = exportOptions != null && exportOptions.autoBakeModularAvatar;
+            bool applies = AvatarOptimizationMethodAdapter.ShouldApplyExternalNdmf(method,
+                hasModularAvatar || ModularAvatarOutfits.HasAnySetting(exportOptions), hasMeshia, hasAao, bake);
+            return !applies || !AvatarOptimizationMethodAdapter.IsNdmfAvailable();
+        }
+
         /// <summary>MA/Meshia/AAOの公式NDMF手動ベイクを実行し、処理済みのシーンコピーを返します。</summary>
         public static GameObject BakeModularAvatarCopy(GameObject avatar) => BakeModularAvatarCopy(avatar, true);
-        public static GameObject BakeModularAvatarCopy(GameObject avatar, bool ndmfPcPlatform)
+        public static GameObject BakeModularAvatarCopy(GameObject avatar, bool ndmfPcPlatform) =>
+            BakeModularAvatarCopy(avatar, ndmfPcPlatform, null);
+        public static GameObject BakeModularAvatarCopy(GameObject avatar, bool ndmfPcPlatform,
+            VrmExportOptions outfitOptions) =>
+            BakeModularAvatarCopyTracked(avatar, ndmfPcPlatform, outfitOptions, out _, out _, out _);
+
+        internal static GameObject BakeModularAvatarCopyTracked(GameObject avatar, bool ndmfPcPlatform,
+            VrmExportOptions outfitOptions, out ModularAvatarBake.GeneratedAssets generatedAssets,
+            out ModularAvatarOutfits.Application outfitApplication) =>
+            BakeModularAvatarCopyTracked(avatar, ndmfPcPlatform, outfitOptions, out generatedAssets,
+                out outfitApplication, out _);
+
+        internal static GameObject BakeModularAvatarCopyTracked(GameObject avatar, bool ndmfPcPlatform,
+            VrmExportOptions outfitOptions, out ModularAvatarBake.GeneratedAssets generatedAssets,
+            out ModularAvatarOutfits.Application outfitApplication, out NdmfTransformMap transformMap)
         {
+            generatedAssets = null;
+            outfitApplication = new ModularAvatarOutfits.Application();
+            transformMap = null;
+            GameObject copy = null;
             Enter();
             try
             {
                 bool forced = false;
-                var copy = ModularAvatarBake.Run(avatar, true, ndmfPcPlatform, value => forced = value);
+                copy = ModularAvatarBake.Run(avatar, true, ndmfPcPlatform, value => forced = value,
+                    out generatedAssets, null, outfitOptions, outfitApplication, out transformMap);
+                BeforeAnalyzeBakedCopyForTests?.Invoke(copy);
                 var bakeReport = AvatarAnalyzer.Analyze(copy);
+                if (outfitApplication?.report?.findings != null)
+                    bakeReport.findings.AddRange(outfitApplication.report.findings);
                 AddPlatformResult(bakeReport, ndmfPcPlatform, forced);
                 Notify(new OperationEvent { operation = "bake-modular-avatar", source = avatar,
                     output = copy, report = bakeReport });
                 return copy;
+            }
+            catch
+            {
+                try
+                {
+                    if (copy && copy != avatar && copy.scene.IsValid() && !UnityEditor.EditorUtility.IsPersistent(copy))
+                        UnityEngine.Object.DestroyImmediate(copy);
+                }
+                catch (Exception) { }
+                try { generatedAssets?.Delete(); }
+                catch (Exception) { }
+                generatedAssets = null;
+                transformMap = null;
+                throw;
             }
             finally { busy = false; }
         }

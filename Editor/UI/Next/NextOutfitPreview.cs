@@ -11,9 +11,10 @@ namespace AvatarTransmute
 {
     internal static class NextOutfitPreviewLogic
     {
-        internal static string BuildKey(VrmExportOptions options, IEnumerable<VrcParameterOverride> overrides)
+        internal static string BuildKey(VrmExportOptions options, IEnumerable<VrcParameterOverride> overrides,
+            string avatarOutfitState = null, IEnumerable<string> excludedObjectIds = null)
         {
-            var builder = new StringBuilder(96);
+            var builder = new StringBuilder(128);
             builder.Append(options != null && options.applyVrcInitialState ? '1' : '0');
             if (overrides != null)
             {
@@ -27,7 +28,110 @@ namespace AvatarTransmute
                         .Append(item.enabled ? '1' : '0');
                 }
             }
+            builder.Append("|ma:")
+                .Append(options != null && options.autoBakeModularAvatar ? '1' : '0')
+                .Append(options != null && options.ndmfPcPlatform ? '1' : '0')
+                .Append('|').Append((int)(options?.optimizationMethod ?? AvatarOptimizationMethod.Legacy));
+            if (options?.maOutfitSelections != null)
+            {
+                foreach (var setting in options.maOutfitSelections.Where(item => item != null)
+                    .OrderBy(item => item.label ?? item.name ?? item.path, StringComparer.Ordinal)
+                    .ThenBy(item => item.globalObjectId, StringComparer.Ordinal))
+                {
+                    builder.Append(';').Append(setting.globalObjectId).Append('\x1f')
+                        .Append(setting.label ?? setting.name).Append('\x1f')
+                        .Append(setting.path).Append('=').Append(setting.worn ? '1' : '0');
+                }
+            }
+            builder.Append('|');
+            if (options?.maOutfitPrefabs != null)
+            {
+                foreach (var prefab in options.maOutfitPrefabs.Where(item => item != null)
+                    .OrderBy(item => item.guid ?? item.assetPath, StringComparer.Ordinal))
+                {
+                    builder.Append(prefab.guid).Append('\x1f').Append(prefab.instanceName)
+                        .Append('=').Append(prefab.worn ? '1' : '0').Append(';');
+                }
+            }
+            builder.Append("|fs:");
+            if (options?.maOutfitFinalStates != null)
+            {
+                foreach (var state in options.maOutfitFinalStates.Where(item => item != null)
+                    .OrderBy(item => item.label ?? item.path ?? "", StringComparer.Ordinal)
+                    .ThenBy(item => item.name ?? "", StringComparer.Ordinal))
+                {
+                    builder.Append(state.path).Append('\x1f').Append(state.label).Append('\x1f')
+                        .Append(state.name).Append('=').Append(state.worn ? '1' : '0').Append(';');
+                }
+            }
+            builder.Append('|').Append(avatarOutfitState ?? "");
+            builder.Append("|ex:");
+            if (excludedObjectIds != null)
+            {
+                foreach (var id in excludedObjectIds.Where(item => !string.IsNullOrEmpty(item))
+                    .Distinct(StringComparer.Ordinal).OrderBy(item => item, StringComparer.Ordinal))
+                    builder.Append(id).Append(';');
+            }
             return builder.ToString();
+        }
+
+        internal static string AvatarOutfitStateKey(GameObject avatar)
+        {
+            if (!avatar) return "";
+            var builder = new StringBuilder(64);
+            foreach (var outfit in ModularAvatarOutfits.Discover(avatar))
+            {
+                builder.Append(outfit.path).Append('\x1f').Append(outfit.displayName)
+                    .Append('=').Append(outfit.defaultWorn ? '1' : '0').Append(';');
+            }
+            return builder.ToString();
+        }
+
+        internal static bool TryGetVisibleMeshBounds(Renderer renderer, out Bounds bounds)
+        {
+            bounds = default;
+            if (!renderer || !renderer.enabled) return false;
+            if (!(renderer is SkinnedMeshRenderer) && !(renderer is MeshRenderer)) return false;
+            Mesh mesh = renderer is SkinnedMeshRenderer skin ? skin.sharedMesh : null;
+            if (!mesh)
+            {
+                var filter = renderer.GetComponent<MeshFilter>();
+                if (filter) mesh = filter.sharedMesh;
+            }
+            if (!mesh) return false;
+            if (renderer is SkinnedMeshRenderer)
+            {
+                // SkinnedMeshRenderer.bounds follows localBounds, which many prefabs leave at the
+                // default 2 m cube. Use the bind-pose mesh bounds so the avatar fills the preview.
+                var local = mesh.bounds;
+                if (local.size.sqrMagnitude <= 1e-12f) return false;
+                var transform = renderer.transform;
+                Vector3 min = Vector3.one * float.PositiveInfinity;
+                Vector3 max = Vector3.one * float.NegativeInfinity;
+                for (int i = 0; i < 8; i++)
+                {
+                    var corner = local.center + Vector3.Scale(local.extents,
+                        new Vector3((i & 1) == 0 ? -1f : 1f, (i & 2) == 0 ? -1f : 1f, (i & 4) == 0 ? -1f : 1f));
+                    var world = transform.TransformPoint(corner);
+                    min = Vector3.Min(min, world);
+                    max = Vector3.Max(max, world);
+                }
+                bounds = new Bounds((min + max) * 0.5f, max - min);
+            }
+            else
+            {
+                bounds = NextPreviewFraming.RendererBounds(renderer);
+                if (bounds.size.sqrMagnitude <= 1e-12f)
+                {
+                    var local = mesh.bounds;
+                    var size = Vector3.Scale(local.size, renderer.transform.lossyScale);
+                    bounds = new Bounds(renderer.transform.TransformPoint(local.center),
+                        new Vector3(Mathf.Abs(size.x), Mathf.Abs(size.y), Mathf.Abs(size.z)));
+                }
+            }
+            return IsFinite(bounds.center.x) && IsFinite(bounds.center.y) && IsFinite(bounds.center.z) &&
+                   IsFinite(bounds.size.x) && IsFinite(bounds.size.y) && IsFinite(bounds.size.z) &&
+                   bounds.size.sqrMagnitude > 1e-12f;
         }
 
         private static bool IsFinite(float value) => !float.IsNaN(value) && !float.IsInfinity(value);
@@ -48,6 +152,7 @@ namespace AvatarTransmute
         {
             internal GameObject Copy;
             internal PreviewRenderUtility Preview;
+            internal ModularAvatarBake.GeneratedAssets GeneratedAssets;
             internal Vector3 Focus, Forward, Up;
             internal float DefaultDistance, MinDistance, MaxDistance;
             private bool disposed;
@@ -64,6 +169,10 @@ namespace AvatarTransmute
                 }
                 if (Copy) UnityEngine.Object.DestroyImmediate(Copy);
                 Copy = null;
+                // The NDMF temporary folder must outlive the preview copy that references its meshes.
+                try { GeneratedAssets?.Delete(); }
+                catch (Exception error) { Debug.LogException(error); }
+                GeneratedAssets = null;
             }
         }
 
@@ -77,7 +186,8 @@ namespace AvatarTransmute
         private Texture renderedTexture;
         private IVisualElementScheduledItem pendingRepaint;
         private readonly List<VrcParameterOverride> pendingOverrides = new List<VrcParameterOverride>();
-        private bool pendingApplyInitialState = true;
+        private readonly List<string> pendingExcludedIds = new List<string>();
+        private VrmExportOptions pendingOptions = new VrmExportOptions();
         private string appliedKey;
         private string pendingKey;
         private PreparedOutfitPreview adopted;
@@ -86,6 +196,7 @@ namespace AvatarTransmute
         private bool dirty = true;
         private bool hasView;
         private string messageKey;
+        private bool finalizeNote;
         private DragMode dragMode;
         private float yaw;
         private float pitch;
@@ -132,7 +243,7 @@ namespace AvatarTransmute
         }
 
         internal void Sync(GameObject avatar, VrmExportOptions options, IReadOnlyList<VrcParameterOverride> overrides,
-            bool immediate = false)
+            bool immediate = false, IReadOnlyList<string> excludedObjectIds = null)
         {
             if (disposed) return;
             bool avatarChanged = !ReferenceEquals(source, avatar);
@@ -144,11 +255,11 @@ namespace AvatarTransmute
                 appliedKey = null;
                 pendingKey = null;
                 building = false;
+                finalizeNote = false;
                 ReleaseRendererResources();
                 immediate = true;
             }
 
-            pendingApplyInitialState = options != null && options.applyVrcInitialState;
             pendingOverrides.Clear();
             if (overrides != null)
             {
@@ -163,8 +274,15 @@ namespace AvatarTransmute
                     });
                 }
             }
+            pendingOptions = SnapshotOptions(options, pendingOverrides);
+            pendingExcludedIds.Clear();
+            if (excludedObjectIds != null)
+                foreach (var id in excludedObjectIds)
+                    if (!string.IsNullOrEmpty(id) && !pendingExcludedIds.Contains(id))
+                        pendingExcludedIds.Add(id);
 
-            string key = NextOutfitPreviewLogic.BuildKey(options, pendingOverrides);
+            string key = NextOutfitPreviewLogic.BuildKey(pendingOptions, pendingOverrides,
+                NextOutfitPreviewLogic.AvatarOutfitStateKey(avatar), pendingExcludedIds);
             if (!avatarChanged && copy && string.Equals(key, appliedKey, StringComparison.Ordinal))
             {
                 pendingKey = null;
@@ -181,6 +299,72 @@ namespace AvatarTransmute
             }
             ScheduleRebuild();
         }
+
+        private static VrmExportOptions SnapshotOptions(VrmExportOptions options,
+            List<VrcParameterOverride> overrides)
+        {
+            var snapshot = new VrmExportOptions
+            {
+                applyVrcInitialState = options != null && options.applyVrcInitialState,
+                autoBakeModularAvatar = options == null || options.autoBakeModularAvatar,
+                ndmfPcPlatform = options == null || options.ndmfPcPlatform,
+                optimizationMethod = options?.optimizationMethod ?? AvatarOptimizationMethod.Legacy,
+                parameterOverrides = new List<VrcParameterOverride>(overrides)
+            };
+            if (options?.maOutfitSelections != null)
+            {
+                foreach (var item in options.maOutfitSelections)
+                {
+                    if (item == null) continue;
+                    snapshot.maOutfitSelections.Add(new ModularAvatarOutfitSetting
+                    {
+                        globalObjectId = item.globalObjectId,
+                        path = item.path,
+                        label = item.label,
+                        name = item.name,
+                        worn = item.worn
+                    });
+                }
+            }
+            if (options?.maOutfitPrefabs != null)
+            {
+                foreach (var item in options.maOutfitPrefabs)
+                {
+                    if (item == null) continue;
+                    snapshot.maOutfitPrefabs.Add(new ModularAvatarOutfitPrefabSetting
+                    {
+                        guid = item.guid,
+                        assetPath = item.assetPath,
+                        instanceName = item.instanceName,
+                        worn = item.worn
+                    });
+                }
+            }
+            if (options?.maOutfitFinalStates != null)
+            {
+                foreach (var item in options.maOutfitFinalStates)
+                {
+                    if (item == null) continue;
+                    snapshot.maOutfitFinalStates.Add(new ModularAvatarOutfitFinalState
+                    {
+                        path = item.path,
+                        label = item.label,
+                        name = item.name,
+                        worn = item.worn
+                    });
+                }
+            }
+            return snapshot;
+        }
+
+        // The outfit preview always shows the look after "Apply MA outfits", regardless of export options.
+        private static bool RequiresNdmfBake(GameObject source, VrmExportOptions options) =>
+            source && (ModularAvatarBake.HasComponents(source) || ModularAvatarOutfits.HasAnySetting(options)) &&
+            AvatarOptimizationMethodAdapter.IsNdmfAvailable();
+
+        private static bool ShowsFinalizeNote(GameObject source, VrmExportOptions options) =>
+            source && NextMaFinalizeUi.NeedsFinalize(source, options) &&
+            !NextMaFinalizeUi.WillAutoApply(source, options);
 
         internal void FlushPending() => FlushPendingWork();
 
@@ -231,6 +415,7 @@ namespace AvatarTransmute
                 appliedKey = pendingKey;
                 pendingKey = null;
                 messageKey = "outfits_preview_choose_avatar";
+                finalizeNote = false;
                 hasView = false;
                 building = false;
                 RefreshStatus();
@@ -241,12 +426,14 @@ namespace AvatarTransmute
             string requestedKey = pendingKey;
             if (requestedKey == null) requestedKey = appliedKey;
             var requestedSource = source;
-            bool applyInitialState = pendingApplyInitialState;
-            var overrides = new List<VrcParameterOverride>(pendingOverrides);
+            var requestedOptions = pendingOptions;
+            var requestedExcluded = new List<string>(pendingExcludedIds);
+            bool heavyBake = RequiresNdmfBake(requestedSource, requestedOptions);
             building = true;
-            if (!hasView)
+            if (!hasView || heavyBake)
             {
-                messageKey = "optimization_preview_loading";
+                messageKey = heavyBake ? "outfits_preview_baking" : "optimization_preview_loading";
+                status.tooltip = "";
                 RefreshStatus();
                 MarkDirty();
             }
@@ -254,7 +441,7 @@ namespace AvatarTransmute
                 () =>
                 {
                     PreviewBuildCount++;
-                    return new BuildOutfitPreviewJob(requestedSource, applyInitialState, overrides);
+                    return new BuildOutfitPreviewJob(requestedSource, requestedOptions, requestedExcluded);
                 },
                 prepared =>
                 {
@@ -265,21 +452,23 @@ namespace AvatarTransmute
                         if (string.Equals(pendingKey, requestedKey, StringComparison.Ordinal)) building = false;
                         return;
                     }
-                    AdoptPrepared(prepared, requestedKey);
+                    AdoptPrepared(prepared, requestedKey, requestedOptions);
                 },
-                _ =>
+                error =>
                 {
                     if (disposed) return;
                     building = false;
                     pendingKey = null;
+                    finalizeNote = false;
                     messageKey = "outfits_preview_unavailable";
+                    status.tooltip = error?.GetBaseException().Message ?? "";
                     RefreshStatus();
                     MarkDirty();
                 },
                 delaySeconds);
         }
 
-        private void AdoptPrepared(PreparedOutfitPreview prepared, string key)
+        private void AdoptPrepared(PreparedOutfitPreview prepared, string key, VrmExportOptions options)
         {
             float previousYaw = yaw;
             float previousPitch = pitch;
@@ -314,6 +503,8 @@ namespace AvatarTransmute
             pendingKey = null;
             building = false;
             messageKey = null;
+            finalizeNote = ShowsFinalizeNote(source, options);
+            status.tooltip = "";
             hasView = true;
             RefreshStatus();
             MarkDirty();
@@ -322,10 +513,11 @@ namespace AvatarTransmute
         private sealed class BuildOutfitPreviewJob : NextIncrementalPreviewJob<PreparedOutfitPreview>
         {
             private readonly GameObject source;
-            private readonly bool applyInitialState;
-            private readonly List<VrcParameterOverride> overrides;
+            private readonly VrmExportOptions options;
+            private readonly List<string> excludedObjectIds;
             private GameObject holder;
             private GameObject copy;
+            private ModularAvatarBake.GeneratedAssets generatedAssets;
             private PreviewRenderUtility preview;
             private PreparedOutfitPreview result;
             private Behaviour[] behaviours;
@@ -337,12 +529,12 @@ namespace AvatarTransmute
             private Bounds bounds;
             private bool complete;
 
-            internal BuildOutfitPreviewJob(GameObject source, bool applyInitialState,
-                List<VrcParameterOverride> overrides)
+            internal BuildOutfitPreviewJob(GameObject source, VrmExportOptions options,
+                List<string> excludedObjectIds)
             {
                 this.source = source;
-                this.applyInitialState = applyInitialState;
-                this.overrides = overrides ?? new List<VrcParameterOverride>();
+                this.options = options ?? new VrmExportOptions();
+                this.excludedObjectIds = excludedObjectIds ?? new List<string>();
             }
 
             internal override bool IsComplete => complete;
@@ -391,8 +583,7 @@ namespace AvatarTransmute
                         {
                             var renderer = renderers[rendererIndex++];
                             if (!renderer || !renderer.enabled || !IsActiveUnderCopy(renderer.transform)) continue;
-                            var rendererBounds = NextPreviewFraming.RendererBounds(renderer);
-                            if (rendererBounds.size.sqrMagnitude <= 1e-12f) continue;
+                            if (!NextOutfitPreviewLogic.TryGetVisibleMeshBounds(renderer, out var rendererBounds)) continue;
                             if (!foundBounds)
                             {
                                 bounds = rendererBounds;
@@ -429,11 +620,28 @@ namespace AvatarTransmute
                 holder = new GameObject("Avatar Transmute Outfit Preview")
                     { hideFlags = HideFlags.HideAndDontSave };
                 holder.SetActive(false);
-                if (applyInitialState)
+                var report = new AvatarReport();
+                ModularAvatarOutfits.Application application = null;
+                var baseRoot = source;
+                if (RequiresNdmfBake(source, options))
                 {
-                    var report = new AvatarReport();
-                    var prepared = VrcInitialState.Prepare(source, true, report, overrides);
-                    if (prepared && !ReferenceEquals(prepared, source)) copy = prepared;
+                    application = ModularAvatarOutfits.HasAnySetting(options)
+                        ? new ModularAvatarOutfits.Application() : null;
+                    baseRoot = ModularAvatarBake.Run(source, false, options.ndmfPcPlatform, null,
+                        out generatedAssets, null, options, application);
+                    if (!baseRoot)
+                        throw new InvalidOperationException("NDMF bake did not return a preview copy.");
+                    copy = baseRoot;
+                }
+                if (options.applyVrcInitialState)
+                {
+                    var prepared = VrcInitialState.PrepareWithOptions(baseRoot, true, report, options,
+                        false, application != null ? application.applied : new List<ModularAvatarOutfits.AppliedState>());
+                    if (prepared && !ReferenceEquals(prepared, baseRoot))
+                    {
+                        copy = prepared;
+                        if (baseRoot != source) UnityEngine.Object.DestroyImmediate(baseRoot);
+                    }
                 }
                 if (!copy) copy = UnityEngine.Object.Instantiate(source, holder.transform, false);
                 if (!copy) throw new InvalidOperationException("The outfit preview clone could not be created.");
@@ -441,6 +649,11 @@ namespace AvatarTransmute
                 copy.hideFlags = HideFlags.HideAndDontSave;
                 copy.transform.SetParent(holder.transform, true);
                 copy.SetActive(false);
+                foreach (var id in excludedObjectIds)
+                {
+                    var hidden = AvatarIds.Resolve(copy.transform, id);
+                    if (hidden && hidden != copy.transform) hidden.gameObject.SetActive(false);
+                }
                 phase = 1;
             }
 
@@ -467,6 +680,7 @@ namespace AvatarTransmute
                 {
                     Copy = copy,
                     Preview = preview,
+                    GeneratedAssets = generatedAssets,
                     Focus = bounds.center,
                     Forward = copy.transform.forward.sqrMagnitude > 1e-8f
                         ? copy.transform.forward.normalized : Vector3.forward,
@@ -478,6 +692,7 @@ namespace AvatarTransmute
                 };
                 copy = null;
                 preview = null;
+                generatedAssets = null; // ownership moved to PreparedOutfitPreview
                 complete = true;
             }
 
@@ -505,6 +720,9 @@ namespace AvatarTransmute
                 copy = null;
                 if (holder) UnityEngine.Object.DestroyImmediate(holder);
                 holder = null;
+                try { generatedAssets?.Delete(); }
+                catch (Exception error) { Debug.LogException(error); }
+                generatedAssets = null;
             }
         }
 
@@ -534,8 +752,11 @@ namespace AvatarTransmute
         private void RefreshStatus()
         {
             bool showMessage = !string.IsNullOrEmpty(messageKey);
-            status.text = showMessage ? Localizer.Get("ui.next." + messageKey) : string.Empty;
-            status.style.display = showMessage ? DisplayStyle.Flex : DisplayStyle.None;
+            string text = showMessage ? Localizer.Get("ui.next." + messageKey)
+                : finalizeNote ? Localizer.Get("ui.next.outfits_preview_after_finalize") : string.Empty;
+            bool showStatus = !string.IsNullOrEmpty(text);
+            status.text = text;
+            status.style.display = showStatus ? DisplayStyle.Flex : DisplayStyle.None;
             view.style.opacity = showMessage ? 0f : 1f;
             view.pickingMode = showMessage ? PickingMode.Ignore : PickingMode.Position;
         }

@@ -139,6 +139,7 @@ namespace AvatarTransmute
             if (code.StartsWith("NDMF_", StringComparison.Ordinal) || code.EndsWith("BUILD_PROCESSOR", StringComparison.Ordinal))
                 return NextPage.Overview;
             if (code == "CLUSTER_POLYGON_LIMIT" || code == "CLUSTER_VRM0_DISPLAY_POLYGON") return NextPage.Reduce;
+            if (code == "CLUSTER_GENERAL_LIMIT") return NextPage.Export;
             if (code.EndsWith("SIZE_LIMIT", StringComparison.Ordinal) || code == "TEXTURE_SIZE" ||
                 code == "REST_POSE" || code == "APPROXIMATION" || IsHumanoidFinding(code)) return NextPage.Export;
             return null;

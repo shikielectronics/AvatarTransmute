@@ -168,7 +168,7 @@ namespace AvatarTransmute
                 material.HasProperty("_ShadeToony");
             bool hasModernProperties = material.HasProperty("_ShadingShiftFactor") &&
                 material.HasProperty("_ShadingToonyFactor");
-            return IdentifyMToonVersion(material.shader.name, hasLegacyProperties, hasModernProperties);
+            return IdentifyMToonVersion(LilShaderIdentity.NameOf(material), hasLegacyProperties, hasModernProperties);
         }
 
         internal static float ConvertMToon0OutlineWidth(float width, int mode)
@@ -267,14 +267,14 @@ namespace AvatarTransmute
             // _TransparentMode == 2 is lilToon's Transparent rendering mode, not TwoPass.
             // Only the TwoPass shader family has the back-face pre-pass that writes depth.
             return material.shader &&
-                material.shader.name.IndexOf("TwoPass", StringComparison.OrdinalIgnoreCase) >= 0;
+                LilShaderIdentity.NameOf(material).IndexOf("TwoPass", StringComparison.OrdinalIgnoreCase) >= 0;
         }
 
         internal static bool SourceWritesDepthOnlyOnBackPass(Material material) =>
             material && material.HasProperty("_ZWrite") && material.GetFloat("_ZWrite") <= 0.5f &&
             material.HasProperty("_PreZWrite") && material.GetFloat("_PreZWrite") > 0.5f &&
             material.shader &&
-            material.shader.name.IndexOf("TwoPass", StringComparison.OrdinalIgnoreCase) >= 0;
+            LilShaderIdentity.NameOf(material).IndexOf("TwoPass", StringComparison.OrdinalIgnoreCase) >= 0;
 
         // VRM 1.0 gives each transparent group ten ordered slots:
         // BLEND with transparentWithZWrite=true uses 0..+9 and false uses -9..0
@@ -302,7 +302,7 @@ namespace AvatarTransmute
 
         private static string SourceAlphaMode(Material material, MaterialConversionRule rule)
         {
-            string inherited = MaterialAlphaPolicy.Resolve(material.shader ? material.shader.name : "",
+            string inherited = MaterialAlphaPolicy.Resolve(LilShaderIdentity.NameOf(material),
                 material.GetTag("RenderType", false, ""),
                 (int)FloatOf(material, "_TransparentMode", 0));
             if (!LilToonBaker.IsLilToon(material) &&
@@ -341,7 +341,7 @@ namespace AvatarTransmute
             bool softAlphaDemotedFromMask = false;
             if ((!custom || rule.alphaMode == MaterialAlphaMode.Source) && !automatic &&
                 alpha == "MASK" && MaterialAlphaPolicy.NeedsSoftTransparency(
-                    material.shader ? material.shader.name : "", rawCutoff))
+                    LilShaderIdentity.NameOf(material), rawCutoff))
             {
                 alpha = "BLEND";
                 softAlphaDemotedFromMask = true;
@@ -680,6 +680,15 @@ namespace AvatarTransmute
             glb = b;
             options = o;
             report = r;
+            OutlineFaces = new OutlineFaceSplitter(b, o, r);
+        }
+        internal OutlineFaceSplitter OutlineFaces { get; }
+        internal IEnumerable<int> OutputIds(Material material)
+        {
+            int id = Add(material);
+            yield return id;
+            foreach (var copy in OutlineFaces.Copies)
+                if (copy.Key == id) yield return copy.Value;
         }
         internal MaterialAtlasDescriptor DescribeForAtlas(Material material)
         {
@@ -693,7 +702,7 @@ namespace AvatarTransmute
             if (automatic) { d.rejectionReason = "髪の透明度を個別に判定"; return d; }
             d.resetAlpha = automatic || (custom && rule.alphaMode != MaterialAlphaMode.Source && rule.resetColorAlpha);
             string tag = material.GetTag("RenderType", false, "");
-            string inherited = MaterialAlphaPolicy.Resolve(material.shader ? material.shader.name : "", tag,
+            string inherited = MaterialAlphaPolicy.Resolve(LilShaderIdentity.NameOf(material), tag,
                 (int)FloatOf(material, "_TransparentMode", 0));
             bool mtoonMaterial = ImportedMToonVersion(material) != MToonVersion.None;
             if (mtoonMaterial && material.HasProperty("_AlphaMode"))
@@ -835,7 +844,7 @@ namespace AvatarTransmute
             string tag = material.GetTag("RenderType", false, "");
             string inherited = extendedData != null
                 ? extendedData.alphaMode
-                : MaterialAlphaPolicy.Resolve(material.shader ? material.shader.name : "", tag,
+                : MaterialAlphaPolicy.Resolve(LilShaderIdentity.NameOf(material), tag,
                     (int)FloatOf(material, "_TransparentMode", 0));
             if (importedMToon && material.HasProperty("_AlphaMode"))
                 inherited = Mathf.RoundToInt(FloatOf(material, "_AlphaMode", 0)) == 1 ? "MASK" :
@@ -859,8 +868,15 @@ namespace AvatarTransmute
                 report.Add(Severity.Info, "MATERIAL_IMPORTED_MTOON", material.name,
                     "UniVRM MToonの材質値を読み取り、テクスチャを再ベイクせず出力します。");
             else if (lil)
+            {
                 report.Add(Severity.Info, "MATERIAL_LILTOON_CONVERTED", material.name,
                     "lilToonの色と影をベイクしてVRM用マテリアルへ変換します。");
+                var own = LilShaderIdentity.ChangedOwnProperties(material);
+                if (own.Count > 0)
+                    report.Add(Severity.Warning, "LILTOON_DERIVATIVE_FEATURES", material.name,
+                        "lilToonを拡張したシェーダーの独自機能は再現していません。標準のlilToonの設定だけを変換しました（使われている独自の設定: " +
+                        string.Join(", ", own.Take(5)) + (own.Count > 5 ? $" ほか{own.Count - 5}件" : "") + "）。");
+            }
             else if (extendedData != null)
             {
                 string approxNote = extendedData.approximations != null && extendedData.approximations.Count > 0
@@ -1058,7 +1074,8 @@ namespace AvatarTransmute
                         var darkBaseSelection = new LilToonBaker.SpecialColorFallbackSelection
                         {
                             matcap1 = true, matcap2 = true, reflection = true,
-                            requireFullCoverage = false
+                            requireFullCoverage = false,
+                            averageOnMinorBlack = options.vrmVersion == VrmSpecVersion.Vrm0
                         };
                         var darkBaseResult = LilToonBaker.ApplySpecialColorFallback(
                             bakedPixelsForFallback, bakedPixelsWidth, bakedPixelsHeight,
@@ -1380,7 +1397,10 @@ namespace AvatarTransmute
                             FloatOf(material, widthProperty, 0), mode, importedMtoonVersion);
                         var outline = ColorOf(material, "_OutlineColor", Color.black).linear;
                         toon["outlineColorFactor"] = MToonColorFactor(outline, ref mtoonColorClamped, enforceMToonColorRange);
-                        toon["outlineLightingMixFactor"] = Mathf.Clamp01(FloatOf(material, "_OutlineLightingMix", 1));
+                        // MToon 0.x ignores the lighting mix in the fixed color mode.
+                        bool fixedColor = importedMtoonVersion == MToonVersion.Vrm0 &&
+                            Mathf.RoundToInt(FloatOf(material, "_OutlineColorMode", 1)) == 0;
+                        toon["outlineLightingMixFactor"] = fixedColor ? 0f : Mathf.Clamp01(FloatOf(material, "_OutlineLightingMix", 1));
                         var outlineTex = TextureInfo(material,
                             TextureProperty(material, "_OutlineWidthTex", "_OutlineWidthTexture"), false);
                         if (outlineTex != null) toon["outlineWidthMultiplyTexture"] = outlineTex;
@@ -1463,7 +1483,8 @@ namespace AvatarTransmute
                 if (lil)
                 {
                     using (MaterialTiming.Measure("outline"))
-                        OutlineWriter.Write(material, glb, options, report, toon);
+                        OutlineWriter.Write(material, glb, options, report, toon,
+                            AvatarRootScale.AppliedScale(avatar) ?? 1f);
                     if (bakedMain == null) throw new System.InvalidOperationException("lilToonの影色再現にはBake Lil Toon ColorsをONにしてください。");
                     if (FloatOf(material, "_UseShadow", 0) != 0)
                     {

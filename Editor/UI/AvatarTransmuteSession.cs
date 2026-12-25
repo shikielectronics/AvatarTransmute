@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -25,6 +26,27 @@ namespace AvatarTransmute
         internal OptimizationResult LastCopy { get; private set; }
         internal string OutputStatus { get; private set; }
         internal Severity OutputStatusSeverity { get; private set; } = Severity.Info;
+        internal bool FinalizeCopyRunning { get; private set; }
+        internal string FinalizeCopyError { get; private set; }
+        internal string FinalizeCopyNotice { get; private set; }
+        internal bool FinalizeCopyPending { get; private set; }
+        internal GameObject FinalizeCopyTarget => finalizeReservedAvatar;
+        private GameObject finalizeReservedAvatar;
+        private readonly List<string> referenceRemapIssues = new List<string>();
+        internal IReadOnlyList<string> ReferenceRemapIssues => referenceRemapIssues;
+        private readonly List<string> finalizeCopyFailures = new List<string>();
+        internal IReadOnlyList<string> FinalizeCopyFailures => finalizeCopyFailures;
+        internal string OptimizeCopyBlockedReason { get; private set; }
+        internal bool OptimizeCopyRequiresFinalize =>
+            Avatar && AvatarTransmuteApi.RequiresOutfitFinalizeForOptimizeCopy(Avatar, Optimization, ExportOptions);
+        internal event Action FinalizeCopyStateChanged;
+        // Test seam; production uses AvatarTransmuteApi.BakeModularAvatarCopy.
+        internal Func<GameObject, VrmExportOptions, GameObject> FinalizeCopyHandler { get; set; }
+        internal Func<GameObject, VrmExportOptions, ModularAvatarOutfits.Application, GameObject>
+            FinalizeCopyHandlerWithApplication { get; set; }
+        internal Action<GameObject> FinalizeCopyCreatedHook { get; set; }
+        internal Action<GameObject> FinalizeCopyAfterSwitchHook { get; set; }
+        internal Action<GameObject> FinalizeCopyAfterSaveHook { get; set; }
         private OptimizationOptions Optimization => State.optimization;
         private VrmExportOptions ExportOptions => State.exportOptions;
         internal VrmExportOptions PageOptions => ExportOptions;
@@ -99,9 +121,11 @@ namespace AvatarTransmute
             EditorApplication.update -= SavePendingSettings;
         }
 
-        internal void ChangeAvatar(GameObject next, bool inheritCurrentSettings = false)
+        internal void ChangeAvatar(GameObject next, bool inheritCurrentSettings = false,
+            bool preferInheritedSettings = false, NdmfTransformMap transformMap = null, bool saveNow = true)
         {
             var previousAvatar = Avatar;
+            CancelFinalizeCopyReservation();
             if (StagedOptimizedCopyActive) CancelStagedOptimizedCopy();
             AvatarChanging?.Invoke();
             OutputStatus = null;
@@ -119,31 +143,24 @@ namespace AvatarTransmute
             LastCopy = null;
             LastValidation = null;
             OutputPath = null;
+            FinalizeCopyError = null;
+            FinalizeCopyNotice = null;
+            referenceRemapIssues.Clear();
             ClearOptimizationPageState();
             if (next)
             {
-                if (!State.LoadAvatarProfile(next))
+                bool loaded = !preferInheritedSettings && State.LoadAvatarProfile(next);
+                if (!loaded)
                 {
                     if (inheritCurrentSettings)
                     {
-                        if (previousAvatar)
-                            try
-                            {
-                                var referenceIds = NdmfReferenceGuard.ExportReferences(inheritedExport)
-                                    .Concat(inheritedOptimization.meshRules.Select(rule => rule.rendererId))
-                                    .Concat(inheritedOptimization.decimateRendererIds)
-                                    .Concat(inheritedOptimization.decimateDisabledRendererIds)
-                                    .Concat(inheritedOptimization.decimateLockedRendererIds)
-                                    .Concat(inheritedOptimization.excludedObjectIds)
-                                    .Concat(inheritedOptimization.disabledPhysBoneIds);
-                                NdmfReferenceGuard.Check(previousAvatar, next, referenceIds);
-                            }
-                            catch (InvalidOperationException)
-                            {
-                                AvatarSettingsProfiles.ResetObjectReferences(inheritedOptimization, inheritedExport);
-                                inheritedAssignment = new VrmAssignmentPanel();
-                                ShowCopyReferenceWarning();
-                            }
+                        if (previousAvatar && previousAvatar != next)
+                        {
+                            var inheritedReport = new AvatarReport();
+                            var issues = NdmfReferenceGuard.RemapObjectReferences(previousAvatar, next,
+                                inheritedOptimization, inheritedExport, inheritedReport, transformMap);
+                            referenceRemapIssues.AddRange(issues);
+                        }
                         State.optimization = inheritedOptimization ?? new OptimizationOptions();
                         State.exportOptions = inheritedExport ?? new VrmExportOptions();
                         AvatarSettingsProfiles.Normalize(State.optimization, State.exportOptions);
@@ -156,22 +173,338 @@ namespace AvatarTransmute
             }
             else State.ResetActiveToDefaults();
             AvatarChanged?.Invoke();
+            if (saveNow) State.SaveNow();
+        }
+
+        private void SwitchToFinalizedCopy(GameObject copy, NdmfTransformMap transformMap,
+            ModularAvatarOutfits.Application application, Action<GameObject> afterSwitch = null,
+            Action<GameObject> afterSave = null)
+        {
+            application ??= new ModularAvatarOutfits.Application();
+            var finalStates = ModularAvatarOutfits.CaptureFinalStates(copy, application.applied);
+            ChangeAvatar(copy, inheritCurrentSettings: true, preferInheritedSettings: true,
+                transformMap: transformMap, saveNow: false);
+            ApplyFinalizedOutfits(ExportOptions, application, finalStates);
+            State.StoreAvatarProfile(copy);
+            afterSwitch?.Invoke(copy);
             State.SaveNow();
+            afterSave?.Invoke(copy);
         }
 
         internal void SetReport(AvatarReport report) => Report = report;
 
         internal void Analyze() => Run(() => Report = AvatarTransmuteApi.Analyze(Avatar, ExportOptions));
 
+        private sealed class FinalizeSnapshot
+        {
+            internal GameObject avatar;
+            internal OptimizationOptions optimization;
+            internal VrmExportOptions exportOptions;
+            internal VrmAssignmentPanel assignmentPanel;
+            internal string avatarGlobalObjectId = "";
+            internal List<AvatarTransmuteAvatarProfile> profiles = new List<AvatarTransmuteAvatarProfile>();
+            internal AvatarReport report;
+            internal OptimizationResult lastCopy;
+            internal AvatarReport lastValidation;
+            internal string outputPath;
+            internal List<string> referenceIssues = new List<string>();
+        }
+
+        private FinalizeSnapshot CaptureFinalizeSnapshot()
+        {
+            var snapshot = new FinalizeSnapshot
+            {
+                avatar = Avatar,
+                optimization = State.optimization,
+                exportOptions = State.exportOptions,
+                assignmentPanel = State.assignmentPanel,
+                avatarGlobalObjectId = State.avatarGlobalObjectId,
+                report = Report,
+                lastCopy = LastCopy,
+                lastValidation = LastValidation,
+                outputPath = OutputPath
+            };
+            snapshot.referenceIssues.AddRange(referenceRemapIssues);
+            if (State.avatarProfiles != null)
+            {
+                foreach (var profile in State.avatarProfiles)
+                {
+                    if (profile == null) { snapshot.profiles.Add(null); continue; }
+                    AvatarSettingsProfiles.Clone(profile.optimization, profile.exportOptions, profile.assignmentPanel,
+                        out var optimization, out var exportOptions, out var assignmentPanel);
+                    snapshot.profiles.Add(new AvatarTransmuteAvatarProfile
+                    {
+                        avatarGlobalObjectId = profile.avatarGlobalObjectId,
+                        avatarName = profile.avatarName,
+                        hierarchySignature = profile.hierarchySignature,
+                        savedUtcTicks = profile.savedUtcTicks,
+                        optimization = optimization,
+                        exportOptions = exportOptions,
+                        assignmentPanel = assignmentPanel
+                    });
+                }
+            }
+            return snapshot;
+        }
+
+        private void RestoreFinalizeSnapshot(FinalizeSnapshot snapshot)
+        {
+            if (snapshot == null) return;
+            Avatar = snapshot.avatar;
+            State.optimization = snapshot.optimization;
+            State.exportOptions = snapshot.exportOptions;
+            State.assignmentPanel = snapshot.assignmentPanel;
+            State.avatarGlobalObjectId = snapshot.avatarGlobalObjectId;
+            State.avatarProfiles = snapshot.profiles;
+            Report = snapshot.report;
+            LastCopy = snapshot.lastCopy;
+            LastValidation = snapshot.lastValidation;
+            OutputPath = snapshot.outputPath;
+            referenceRemapIssues.Clear();
+            referenceRemapIssues.AddRange(snapshot.referenceIssues);
+            try { State.SaveNow(); }
+            catch (Exception saveError) when (isUiExitException?.Invoke(saveError) != true)
+            {
+                SupportDiagnostics.Failure(saveError, "editor/action");
+            }
+        }
+
+        private static bool MatchesResult(ModularAvatarOutfits.SettingResult result, ModularAvatarOutfitSetting setting)
+        {
+            if (result == null || setting == null || result.isPrefab) return false;
+            if (!string.IsNullOrEmpty(result.globalObjectId) || !string.IsNullOrEmpty(setting.globalObjectId))
+                return result.globalObjectId == setting.globalObjectId;
+            return result.path == setting.path && result.label == setting.label;
+        }
+
+        private static bool MatchesResult(ModularAvatarOutfits.SettingResult result, ModularAvatarOutfitPrefabSetting prefab)
+        {
+            if (result == null || prefab == null || !result.isPrefab) return false;
+            if (!string.IsNullOrEmpty(result.guid) || !string.IsNullOrEmpty(prefab.guid))
+                return result.guid == prefab.guid;
+            return result.assetPath == prefab.assetPath;
+        }
+
+        private static void ConsumeFinalizedOutfitSettings(VrmExportOptions options,
+            ModularAvatarOutfits.Application application)
+        {
+            if (options == null) return;
+            if (application == null || application.results.Count == 0)
+            {
+                // Legacy handler seam without per-setting results: every applied setting is consumed.
+                options.maOutfitSelections?.Clear();
+                options.maOutfitPrefabs?.Clear();
+                return;
+            }
+            var applied = application.results.Where(r => r != null && r.applied).ToList();
+            options.maOutfitSelections?.RemoveAll(setting =>
+                setting == null || applied.Any(result => MatchesResult(result, setting)));
+            options.maOutfitPrefabs?.RemoveAll(prefab =>
+                prefab == null || applied.Any(result => MatchesResult(result, prefab)));
+        }
+
+        private static List<string> BuildFinalizeFailures(ModularAvatarOutfits.Application application)
+        {
+            var failures = new List<string>();
+            if (application?.results == null) return failures;
+            foreach (var result in application.results)
+            {
+                if (result == null || result.applied) continue;
+                string target = result.isPrefab
+                    ? (!string.IsNullOrEmpty(result.name) ? result.name :
+                        !string.IsNullOrEmpty(result.assetPath) ? result.assetPath : result.guid)
+                    : (!string.IsNullOrEmpty(result.name) ? result.name :
+                        !string.IsNullOrEmpty(result.label) ? result.label : result.path);
+                failures.Add(target + ": " + (result.reason ?? ""));
+            }
+            return failures;
+        }
+
+        private static void ApplyFinalizedOutfits(VrmExportOptions options,
+            ModularAvatarOutfits.Application application, List<ModularAvatarOutfitFinalState> finalStates)
+        {
+            if (options == null) return;
+            ConsumeFinalizedOutfitSettings(options, application);
+            if (finalStates == null || finalStates.Count == 0) return;
+            var merged = new List<ModularAvatarOutfitFinalState>();
+            if (options.maOutfitFinalStates != null)
+                foreach (var state in options.maOutfitFinalStates)
+                    if (state != null) merged.Add(state);
+            foreach (var state in finalStates)
+            {
+                if (state == null) continue;
+                int index = merged.FindIndex(existing => existing != null &&
+                    (!string.IsNullOrEmpty(state.label) && existing.label == state.label &&
+                     (string.IsNullOrEmpty(state.name) || existing.name == state.name) ||
+                     string.IsNullOrEmpty(state.label) && !string.IsNullOrEmpty(state.path) &&
+                     existing.path == state.path));
+                if (index >= 0) merged[index] = state;
+                else merged.Add(state);
+            }
+            options.maOutfitFinalStates = merged;
+        }
+
+        internal bool ReserveFinalizeCopy()
+        {
+            if (FinalizeCopyRunning || FinalizeCopyPending || !Avatar) return false;
+            finalizeReservedAvatar = Avatar;
+            FinalizeCopyPending = true;
+            FinalizeCopyStateChanged?.Invoke();
+            return true;
+        }
+
+        internal void CancelFinalizeCopyReservation()
+        {
+            if (!FinalizeCopyPending || FinalizeCopyRunning) return;
+            finalizeReservedAvatar = null;
+            FinalizeCopyPending = false;
+            FinalizeCopyStateChanged?.Invoke();
+        }
+
+        internal void ExecuteReservedFinalizeCopy(Action runFinalize = null, Action onFinished = null)
+        {
+            if (!FinalizeCopyPending) return;
+            var target = finalizeReservedAvatar;
+            if (!Avatar || Avatar != target)
+            {
+                CancelFinalizeCopyReservation();
+                onFinished?.Invoke();
+                return;
+            }
+            finalizeReservedAvatar = null;
+            FinalizeCopyPending = false;
+            FinalizeCopyStateChanged?.Invoke();
+            try
+            {
+                if (runFinalize != null) runFinalize();
+                else BakeModularAvatarCopy();
+            }
+            finally
+            {
+                if (!FinalizeCopyRunning && FinalizeCopyPending)
+                {
+                    FinalizeCopyPending = false;
+                    FinalizeCopyStateChanged?.Invoke();
+                }
+                onFinished?.Invoke();
+            }
+        }
+
         internal void BakeModularAvatarCopy()
         {
-            Run(() =>
+            if (FinalizeCopyRunning) return;
+            if (!Avatar)
             {
-                var copy = AvatarTransmuteApi.BakeModularAvatarCopy(Avatar, ExportOptions.ndmfPcPlatform);
-                ChangeAvatar(copy, true);
+                FinalizeCopyError = Localizer.Get("ui.window.choose_source_avatar");
+                FinalizeCopyStateChanged?.Invoke();
+                return;
+            }
+            FinalizeCopyRunning = true;
+            FinalizeCopyPending = false;
+            finalizeReservedAvatar = null;
+            FinalizeCopyError = null;
+            FinalizeCopyNotice = null;
+            finalizeCopyFailures.Clear();
+            referenceRemapIssues.Clear();
+            FinalizeCopyStateChanged?.Invoke();
+            try
+            {
+                EditorUtility.DisplayProgressBar(Localizer.Get("ui.next.ma_finalize_outfits"),
+                    Localizer.Get("ui.next.ma_finalize_in_progress"), 0.5f);
+            }
+            catch (Exception) { }
+            GameObject source = Avatar;
+            var snapshot = CaptureFinalizeSnapshot();
+            var selectionBefore = Selection.objects != null
+                ? (UnityEngine.Object[])Selection.objects.Clone() : new UnityEngine.Object[0];
+            var activeBefore = Selection.activeObject;
+            GameObject copy = null;
+            ModularAvatarBake.GeneratedAssets generatedAssets = null;
+            ModularAvatarOutfits.Application application = null;
+            NdmfTransformMap transformMap = null;
+            bool copyCreated = false;
+            try
+            {
+                if (FinalizeCopyHandlerWithApplication != null)
+                {
+                    application = new ModularAvatarOutfits.Application();
+                    copy = FinalizeCopyHandlerWithApplication(source, ExportOptions, application);
+                }
+                else if (FinalizeCopyHandler != null)
+                {
+                    copy = FinalizeCopyHandler(source, ExportOptions);
+                }
+                else
+                {
+                    copy = AvatarTransmuteApi.BakeModularAvatarCopyTracked(source, ExportOptions.ndmfPcPlatform,
+                        ExportOptions, out generatedAssets, out application, out transformMap);
+                }
+                if (!copy) throw new InvalidOperationException("確定コピーを作成できませんでした。");
+                copyCreated = true;
+                FinalizeCopyCreatedHook?.Invoke(copy);
+                application ??= new ModularAvatarOutfits.Application();
+                SwitchToFinalizedCopy(copy, transformMap, application,
+                    switched =>
+                    {
+                        // The copy already contains the applied outfit choices; consume only the settings that
+                        // succeeded and keep failed ones visible on the copy. The source profile keeps everything.
+                        finalizeCopyFailures.AddRange(BuildFinalizeFailures(application));
+                        FinalizeCopyAfterSwitchHook?.Invoke(switched);
+                    },
+                    FinalizeCopyAfterSaveHook);
                 Selection.activeGameObject = copy;
                 Report = AvatarTransmuteApi.Analyze(copy, ExportOptions);
-            });
+                if (application?.report?.findings != null)
+                    Report.findings.AddRange(application.report.findings);
+                foreach (var issue in referenceRemapIssues)
+                    Report.Add(Severity.Warning, "NDMF_REFERENCE_REMOVED", "", issue);
+                foreach (var failure in finalizeCopyFailures)
+                    Report.Add(Severity.Warning, "OUTFIT_PARTIAL_FAILURE", "", failure);
+                if (finalizeCopyFailures.Count > 0)
+                {
+                    FinalizeCopyError = string.Join(" / ", finalizeCopyFailures);
+                    FinalizeCopyNotice = null;
+                }
+                else FinalizeCopyNotice = Localizer.Format("ui.next.ma_finalize_switched", copy.name);
+            }
+            catch (Exception e) when (isUiExitException?.Invoke(e) != true)
+            {
+                SupportDiagnostics.Failure(e, "editor/action");
+                try
+                {
+                    if (copyCreated && copy && copy != source && copy.scene.IsValid() &&
+                        !EditorUtility.IsPersistent(copy))
+                        UnityEngine.Object.DestroyImmediate(copy);
+                }
+                catch (Exception rollbackError) when (isUiExitException?.Invoke(rollbackError) != true)
+                {
+                    SupportDiagnostics.Failure(rollbackError, "editor/action");
+                }
+                try { generatedAssets?.Delete(); }
+                catch (Exception cleanupError) when (isUiExitException?.Invoke(cleanupError) != true)
+                {
+                    SupportDiagnostics.Failure(cleanupError, "editor/action");
+                }
+                try
+                {
+                    Selection.objects = selectionBefore;
+                    Selection.activeObject = activeBefore;
+                }
+                catch (Exception) { }
+                RestoreFinalizeSnapshot(snapshot);
+                FinalizeCopyError = e.Message;
+                FinalizeCopyNotice = null;
+                finalizeCopyFailures.Clear();
+            }
+            finally
+            {
+                try { EditorUtility.ClearProgressBar(); }
+                catch (Exception) { }
+                FinalizeCopyRunning = false;
+                FinalizeCopyPending = false;
+                finalizeReservedAvatar = null;
+                FinalizeCopyStateChanged?.Invoke();
+            }
         }
 
         internal bool StagedOptimizedCopyActive => stagedOptimizedCopy != null || asyncExport != null ||
@@ -180,9 +513,17 @@ namespace AvatarTransmute
         internal void GenerateOptimizedCopy()
         {
             if (stagedOptimizedCopy != null) return;
+            OptimizeCopyBlockedReason = null;
+            if (OptimizeCopyRequiresFinalize)
+            {
+                OptimizeCopyBlockedReason = Localizer.Get("ui.next.optimize_copy_ma_outfits_required");
+                RepaintRequested?.Invoke();
+                return;
+            }
             try
             {
-                var staged = AvatarTransmuteApi.BeginOptimizeCopy(Avatar, Optimization, CancellationToken.None);
+                var staged = AvatarTransmuteApi.BeginOptimizeCopy(Avatar, Optimization, ExportOptions,
+                    CancellationToken.None);
                 if (staged != null)
                 {
                     stagedOptimizedCopy = staged;
@@ -201,7 +542,7 @@ namespace AvatarTransmute
             }
             Run(() =>
             {
-                LastCopy = AvatarTransmuteApi.OptimizeCopy(Avatar, Optimization);
+                LastCopy = AvatarTransmuteApi.OptimizeCopy(Avatar, Optimization, ExportOptions);
                 Report = LastCopy.after;
                 Selection.activeGameObject = LastCopy.avatar;
             });
@@ -272,7 +613,11 @@ namespace AvatarTransmute
             }
         }
 
-        internal void SelectOptimizedCopy() => ChangeAvatar(LastCopy.avatar, true);
+        internal void SelectOptimizedCopy()
+        {
+            if (LastCopy == null || !LastCopy.avatar) return;
+            SwitchToFinalizedCopy(LastCopy.avatar, LastCopy.transformMap, LastCopy.outfitApplication);
+        }
 
         internal AvatarTransmuteSettingsAsset ExportProfile()
         {
@@ -695,9 +1040,6 @@ namespace AvatarTransmute
         private static bool ConfirmProfileReset() =>
             EditorUtility.DisplayDialog("Avatar Transmute", Localizer.Get("ui.window.reset_confirm"),
                 Localizer.Get("ui.window.initialize"), Localizer.Get("ui.window.cancel"));
-
-        private static void ShowCopyReferenceWarning() =>
-            EditorUtility.DisplayDialog(Localizer.Get("ui.window.copy_title"), Localizer.Get("ui.window.copy_body"), "OK");
 
         private static string ChooseExistingVrmPath() =>
             EditorUtility.OpenFilePanel(Localizer.Get("ui.window.choose_vrm"), "", "vrm");

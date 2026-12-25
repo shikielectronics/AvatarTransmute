@@ -12,15 +12,17 @@ namespace AvatarTransmute
         internal static bool HasOutline(Material m)
         {
             if (!m || !m.shader || !LilToonBaker.IsLilToon(m)) return false;
-            string name = m.shader.name;
+            string name = LilShaderIdentity.NameOf(m);
             return name.IndexOf("outline", StringComparison.OrdinalIgnoreCase) >= 0 ||
                    (m.FindPass("FORWARD_OUTLINE") >= 0 && m.HasProperty("_UseOutline") && m.GetFloat("_UseOutline") > .5f);
         }
 
-        internal static void Write(Material m, GlbBuilder glb, VrmExportOptions options, AvatarReport report, JObject toon)
+        internal static void Write(Material m, GlbBuilder glb, VrmExportOptions options, AvatarReport report, JObject toon, float avatarScale)
         {
             if (!HasOutline(m)) return;
             float width = WidthFactor(GetFloat(m, "_OutlineWidth", 0));
+            // Skinned normals keep the length of the root scale, so lilToon scales the outline with the avatar.
+            width *= avatarScale;
             float fix = GetFloat(m, "_OutlineFixWidth", 0);
             bool screen = fix > .5f;
             toon["outlineWidthMode"] = screen ? "screenCoordinates" : "worldCoordinates";
@@ -89,7 +91,7 @@ namespace AvatarTransmute
             }
             toon["outlineColorFactor"] = new JArray(Mathf.Clamp01(color.r), Mathf.Clamp01(color.g), Mathf.Clamp01(color.b));
             report.Add(Severity.Info, "LILTOON_OUTLINE_EXPORTED", m.name, $"mode={(screen ? "screenCoordinates" : "worldCoordinates")}, width={width}, color=({color.r}, {color.g}, {color.b}), lighting={lighting}, fixWidth={fix}。幅マスクのRをMToonのGに変換しました。");
-            report.Add(Severity.Warning, "LILTOON_OUTLINE_APPROXIMATION", m.name, "画面幅は基準距離1mの世界幅に相当するcm×0.01を係数とする目安です。投影や距離によって差が出ます。中間のFixWidth、頂点色による幅・方向、ベクトルテクスチャ、LitColor、ZBias、DeleteMeshは再現しません。");
+            report.Add(Severity.Warning, "LILTOON_OUTLINE_APPROXIMATION", m.name, "画面幅は基準距離1mの世界幅に相当するcm×0.01を係数とする目安です。投影や距離によって差が出ます。中間のFixWidth、頂点色による幅・方向、ベクトルテクスチャ、LitColor、ZBiasは再現しません。");
         }
 
         private static float GetFloat(Material m, string name, float fallback) => m.HasProperty(name) ? m.GetFloat(name) : fallback;

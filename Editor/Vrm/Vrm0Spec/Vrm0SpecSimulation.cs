@@ -35,6 +35,8 @@ namespace AvatarTransmute.Vrm.Vrm0Spec
     internal sealed class SimMotion
     {
         public float deltaTime = 1f / 60f;
+        /// <summary>Optional per-frame delta time (e.g. a single 100 ms frame hitch); null uses deltaTime.</summary>
+        public float[] frameDeltaTimes;
         /// <summary>Avatar root pose per frame.</summary>
         public SimPose[] avatarRoot;
         /// <summary>Parent bone pose relative to its rest pose, expressed as a rotation about the
@@ -47,6 +49,9 @@ namespace AvatarTransmute.Vrm.Vrm0Spec
         public Vector3[] parentLocalOffset;
 
         public int FrameCount => avatarRoot?.Length ?? 0;
+
+        public float DeltaTimeAt(int frame) =>
+            frameDeltaTimes != null && frame >= 0 && frame < frameDeltaTimes.Length ? frameDeltaTimes[frame] : deltaTime;
 
         public SimPose Root(int frame) => avatarRoot[frame];
 
@@ -159,13 +164,124 @@ namespace AvatarTransmute.Vrm.Vrm0Spec
     /// </summary>
     internal static class Vrm0SpringSimulator
     {
+        internal delegate void FrameVisitor(int frame, SimPose parentPose, Vector3[] tails);
+
+        private static Quaternion FromToRotationFast(Vector3 fromUnit, Vector3 to, float toInvLength)
+        {
+            var from = fromUnit;
+            var toUnit = to * toInvLength;
+            float dot = Mathf.Clamp(Vector3.Dot(from, toUnit), -1f, 1f);
+            if (dot >= 0.999999f) return Quaternion.identity;
+            if (dot <= -0.999999f)
+            {
+                var ortho = Mathf.Abs(from.x) < 0.9f ? Vector3.right : Vector3.up;
+                var axis = Vector3.Cross(from, ortho).normalized;
+                return new Quaternion(axis.x, axis.y, axis.z, 0f);
+            }
+            var cross = Vector3.Cross(from, toUnit);
+            return new Quaternion(cross.x, cross.y, cross.z, 1f + dot).normalized;
+        }
+
+        internal sealed class FrameBuffers
+        {
+            public Vector3[] axis, restOffset, current, previous, head, tails, colliderWorld;
+            public float[] length;
+            public Quaternion[] rotation;
+        }
+
+        /// <summary>SPR-STILL2 selection evaluator: the same update as <see cref="Run"/> without per-frame
+        /// allocations; the visitor sees the scratch tail array (valid only during the call).</summary>
+        internal static void ForEachFrame(SimChain chain, SimMotion motion, Vrm0SpringParams p,
+            IList<SimSphere> colliders, IList<Vector3> initialTails, FrameVisitor visit)
+        {
+            ForEachFrame(chain, motion, p, colliders, initialTails, new FrameBuffers(), visit);
+        }
+
+        internal static void ForEachFrame(SimChain chain, SimMotion motion, Vrm0SpringParams p,
+            IList<SimSphere> colliders, IList<Vector3> initialTails, FrameBuffers buffers, FrameVisitor visit)
+        {
+            if (chain == null || chain.Count == 0) throw new ArgumentException("empty chain", nameof(chain));
+            int n = chain.Count;
+            int frames = motion.FrameCount;
+            int colliderCount = colliders != null ? colliders.Count : 0;
+            if (buffers.axis == null || buffers.axis.Length < n)
+            {
+                buffers.axis = new Vector3[n]; buffers.restOffset = new Vector3[n];
+                buffers.current = new Vector3[n]; buffers.previous = new Vector3[n];
+                buffers.head = new Vector3[n]; buffers.tails = new Vector3[n];
+                buffers.rotation = new Quaternion[n]; buffers.length = new float[n];
+            }
+            if (buffers.colliderWorld == null || buffers.colliderWorld.Length < colliderCount)
+                buffers.colliderWorld = new Vector3[Mathf.Max(1, colliderCount)];
+            var axis = buffers.axis;
+            var length = buffers.length;
+            var restOffset = buffers.restOffset;
+            for (int i = 0; i < n; i++)
+            {
+                var c = chain.Tail(i) - chain.joints[i];
+                length[i] = c.magnitude;
+                axis[i] = length[i] > 1e-9f ? c / length[i] : Vector3.up;
+                restOffset[i] = i > 0 ? chain.joints[i] - chain.joints[i - 1] : Vector3.zero;
+            }
+            var rotation = buffers.rotation;
+            var current = buffers.current;
+            var previous = buffers.previous;
+            var startCenter = motion.FramePose(p.center, 0);
+            for (int i = 0; i < n; i++)
+            {
+                rotation[i] = Quaternion.identity;
+                current[i] = startCenter.InverseTransformPoint(initialTails != null ? initialTails[i] : chain.Tail(i));
+                previous[i] = current[i];
+            }
+            var head = buffers.head;
+            var tails = buffers.tails;
+            var colliderWorld = buffers.colliderWorld;
+            var gravity = p.gravityDir.sqrMagnitude > 1e-12f ? p.gravityDir.normalized : Vector3.down;
+            for (int f = 0; f < frames; f++)
+            {
+                float dt = motion.DeltaTimeAt(f);
+                var parentPose = motion.Parent(f);
+                var centerPose = motion.FramePose(p.center, f);
+                if (colliderCount > 0)
+                    for (int c = 0; c < colliderCount; c++)
+                        colliderWorld[c] = motion.FramePose(colliders[c].frame, f).TransformPoint(colliders[c].restCenter);
+                for (int i = 0; i < n; i++)
+                {
+                    Quaternion parentRotation = i == 0 ? parentPose.rotation : rotation[i - 1];
+                    head[i] = i == 0 ? parentPose.TransformPoint(chain.joints[0]) : head[i - 1] + rotation[i - 1] * restOffset[i];
+                    Vector3 cur = centerPose.TransformPoint(current[i]);
+                    Vector3 prev = centerPose.TransformPoint(previous[i]);
+                    Vector3 next = cur + (cur - prev) * (1f - p.drag)
+                                   + parentRotation * axis[i] * (p.stiffness * dt)
+                                   + gravity * (p.gravityPower * dt);
+                    next = head[i] + (next - head[i]).normalized * length[i];
+                    if (colliderCount > 0)
+                        for (int c = 0; c < colliderCount; c++)
+                        {
+                            float r = p.hitRadius + colliders[c].radius;
+                            if ((next - colliderWorld[c]).sqrMagnitude <= r * r)
+                            {
+                                var normal = (next - colliderWorld[c]).normalized;
+                                var pushed = colliderWorld[c] + normal * r;
+                                next = head[i] + (pushed - head[i]).normalized * length[i];
+                            }
+                        }
+                    previous[i] = centerPose.InverseTransformPoint(cur);
+                    current[i] = centerPose.InverseTransformPoint(next);
+                    float invLength = length[i] > 1e-9f ? 1f / length[i] : 0f;
+                    rotation[i] = FromToRotationFast(parentRotation * axis[i], next - head[i], invLength) * parentRotation;
+                }
+                for (int i = 0; i < n; i++) tails[i] = head[i] + rotation[i] * (axis[i] * length[i]);
+                visit(f, parentPose, tails);
+            }
+        }
+
         internal static SimTrajectory Run(SimChain chain, SimMotion motion, Vrm0SpringParams p,
             IList<SimSphere> colliders = null, IList<Vector3> initialTails = null)
         {
             if (chain == null || chain.Count == 0) throw new ArgumentException("empty chain", nameof(chain));
             int n = chain.Count;
             int frames = motion.FrameCount;
-            float dt = motion.deltaTime;
             var axis = new Vector3[n];
             var length = new float[n];
             var restOffset = new Vector3[n]; // head of joint i relative to head of joint i-1 (i>0)
@@ -193,6 +309,7 @@ namespace AvatarTransmute.Vrm.Vrm0Spec
             var gravity = p.gravityDir.sqrMagnitude > 1e-12f ? p.gravityDir.normalized : Vector3.down;
             for (int f = 0; f < frames; f++)
             {
+                float dt = motion.DeltaTimeAt(f);
                 var parentPose = motion.Parent(f);
                 var centerPose = motion.FramePose(p.center, f);
                 if (colliders != null)

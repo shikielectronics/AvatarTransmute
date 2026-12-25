@@ -381,5 +381,22 @@ namespace AvatarTransmute.Vrm.Vrm0Spec
             cage.saturationCaged = Saturation(chain, probes, d => Vrm0SpringSimulator.Run(chain, probes[d].Value, p, spheres));
             return solution;
         }
+
+        /// <summary>Fits the coefficients again after the cage radius changed: the previous ones rely on
+        /// the chain being stopped earlier.</summary>
+        internal static Vrm0SpecSolution RefitChanged(SimChain chain, SpecChainSource source, Vrm0SpecProfile profile,
+            Vrm0SpecConverter.ReferenceProvider reference, bool locomotionSafe, float stiffnessScale,
+            Vrm0LimitCage cage, Vrm0SpringParams start)
+        {
+            var spheres = cage.SimSpheres();
+            var solution = Vrm0SpecConverter.Solve(chain, source, profile, reference: reference, locomotionSafe: locomotionSafe,
+                stiffnessScale: stiffnessScale, cage: spheres, extraStarts: new[] { start });
+            var p = SpringLocomotionGuard.ApplyToVrm0(chain, source, solution.parameters, profile, null, solution.bistable, out _);
+            p.hitRadius = Mathf.Min(p.hitRadius, start.hitRadius);
+            solution.parameters = p;
+            var probes = LargeTranslationMotions(chain);
+            cage.saturationCaged = Saturation(chain, probes, d => Vrm0SpringSimulator.Run(chain, probes[d].Value, p, spheres));
+            return solution;
+        }
     }
 }
